@@ -115,6 +115,11 @@ def test_qss_generation_for_both_themes() -> None:
     dark_qss = build_qss(NIGHT_DESK_TOKENS, fonts)
     assert DAYLIGHT_TOKENS["bg"] in light_qss
     assert NIGHT_DESK_TOKENS["bg"] in dark_qss
+    for qss, tokens in ((light_qss, DAYLIGHT_TOKENS), (dark_qss, NIGHT_DESK_TOKENS)):
+        assert "QComboBox QAbstractItemView" in qss
+        assert "QComboBoxPrivateContainer" in qss
+        assert "QMenu" in qss
+        assert f'background-color: {tokens["surface-raised"]};' in qss
 
 
 def test_bundled_fonts_load_static_families(qtbot) -> None:

@@ -421,6 +421,45 @@ def build_qss(tokens: dict[str, str], fonts: FontRegistry) -> str:
         border-radius: 4px;
         padding: 6px 10px;
     }}
+    QComboBoxPrivateContainer {{
+        background-color: {t["surface-raised"]};
+        border: 1px solid {t["line"]};
+    }}
+    QComboBox QAbstractItemView {{
+        background-color: {t["surface-raised"]};
+        color: {t["ink"]};
+        border: 1px solid {t["line"]};
+        outline: none;
+        selection-background-color: {t["primary-soft"]};
+        selection-color: {t["ink"]};
+    }}
+    QComboBox QAbstractItemView::item {{
+        background-color: {t["surface-raised"]};
+        color: {t["ink"]};
+        padding: 6px 10px;
+        min-height: 24px;
+    }}
+    QComboBox QAbstractItemView::item:hover,
+    QComboBox QAbstractItemView::item:selected {{
+        background-color: {t["primary-soft"]};
+        color: {t["ink"]};
+    }}
+    QMenu {{
+        background-color: {t["surface-raised"]};
+        color: {t["ink"]};
+        border: 1px solid {t["line"]};
+        padding: 4px;
+    }}
+    QMenu::item {{
+        background-color: transparent;
+        color: {t["ink"]};
+        padding: 6px 14px;
+        border-radius: 4px;
+    }}
+    QMenu::item:selected {{
+        background-color: {t["primary-soft"]};
+        color: {t["ink"]};
+    }}
     """
 
 
