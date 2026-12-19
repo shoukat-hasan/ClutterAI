@@ -11,6 +11,8 @@ from app.config import CONFIDENCE_HIGH_THRESHOLD, CONFIDENCE_REVIEW_THRESHOLD
 from app.db.models import (
     ClassificationRecord,
     FileRecord,
+    OperationItemRecord,
+    OperationRecord,
     OrganizationPlanRecord,
     PlanItemRecord,
     ScanSession,
@@ -56,6 +58,7 @@ def finish_scan_session(
     total_files: int,
     processed_files: int,
     skipped_files: int = 0,
+    skipped_projects: int = 0,
 ) -> ScanSession | None:
     """Update scan session final counts, status, and completion timestamp."""
     scan_session = session.get(ScanSession, scan_session_id)
@@ -65,6 +68,7 @@ def finish_scan_session(
     scan_session.total_files = total_files
     scan_session.processed_files = processed_files
     scan_session.skipped_files = skipped_files
+    scan_session.skipped_projects = skipped_projects
     scan_session.completed_at = datetime.now(timezone.utc)
     session.flush()
     return scan_session
@@ -361,3 +365,120 @@ def list_recent_scan_sessions(session: Session, limit: int = 5) -> list[ScanSess
     """Return the most recent scan sessions ordered newest first."""
     stmt = select(ScanSession).order_by(desc(ScanSession.id)).limit(limit)
     return list(session.scalars(stmt).all())
+
+
+def create_operation(
+    session: Session,
+    plan_id: int,
+    app_version: str,
+) -> OperationRecord:
+    """Create a new OperationRecord in `executing` state."""
+    op_row = OperationRecord(
+        plan_id=plan_id,
+        status="executing",
+        started_at=datetime.now(timezone.utc),
+        app_version=app_version,
+        created_dirs_json="[]",
+    )
+    session.add(op_row)
+    session.flush()
+    return op_row
+
+
+def get_operation(session: Session, operation_id: int) -> OperationRecord | None:
+    """Fetch an OperationRecord by primary key."""
+    return session.get(OperationRecord, operation_id)
+
+
+def list_operation_items(session: Session, operation_id: int) -> list[OperationItemRecord]:
+    """Return all OperationItemRecord rows for `operation_id` ordered by id."""
+    stmt = (
+        select(OperationItemRecord)
+        .where(OperationItemRecord.operation_id == operation_id)
+        .order_by(OperationItemRecord.id.asc())
+    )
+    return list(session.scalars(stmt).all())
+
+
+def list_move_plan_items_joined(
+    session: Session, plan_id: int
+) -> list[tuple[PlanItemRecord, FileRecord]]:
+    """Return (PlanItemRecord, FileRecord) pairs for `move` items ordered deterministically."""
+    stmt = (
+        select(PlanItemRecord, FileRecord)
+        .join(FileRecord, PlanItemRecord.file_id == FileRecord.id)
+        .where(
+            PlanItemRecord.plan_id == plan_id,
+            PlanItemRecord.action == "move",
+        )
+    )
+    rows = list(session.execute(stmt).all())
+    rows.sort(key=lambda pair: (pair[1].original_path.lower(), pair[0].id))
+    return rows
+
+
+def count_needs_review_plan_items(session: Session, plan_id: int) -> int:
+    """Count plan items left in needs_review for summary display."""
+    stmt = select(PlanItemRecord.id).where(
+        PlanItemRecord.plan_id == plan_id,
+        PlanItemRecord.action == "needs_review",
+    )
+    return len(list(session.scalars(stmt).all()))
+
+
+def list_operations_newest_first(session: Session) -> list[OperationRecord]:
+    """Return all OperationRecord rows ordered newest first."""
+    stmt = select(OperationRecord).order_by(desc(OperationRecord.id))
+    return list(session.scalars(stmt).all())
+
+
+def list_executing_operations(session: Session) -> list[OperationRecord]:
+    """Return all OperationRecord rows stuck in `executing` status."""
+    stmt = (
+        select(OperationRecord)
+        .where(OperationRecord.status == "executing")
+        .order_by(OperationRecord.id.asc())
+    )
+    return list(session.scalars(stmt).all())
+
+
+def list_operations_with_in_progress_reversals(session: Session) -> list[OperationRecord]:
+    """Return operations that have any item stuck in `reversal_status == 'in_progress'`."""
+    subq = (
+        select(OperationItemRecord.operation_id)
+        .where(OperationItemRecord.reversal_status == "in_progress")
+        .distinct()
+    )
+    stmt = (
+        select(OperationRecord)
+        .where(OperationRecord.id.in_(subq))
+        .order_by(OperationRecord.id.asc())
+    )
+    return list(session.scalars(stmt).all())
+
+
+def list_eligible_undo_items(
+    session: Session,
+    operation_id: int,
+    item_ids: set[int] | None = None,
+) -> list[OperationItemRecord]:
+    """Return done items with reversal_status NULL/failed in reverse executed_at order."""
+    stmt = select(OperationItemRecord).where(
+        OperationItemRecord.operation_id == operation_id,
+        OperationItemRecord.status == "done",
+        (OperationItemRecord.reversal_status.is_(None))
+        | (OperationItemRecord.reversal_status == "failed"),
+    )
+    if item_ids is not None:
+        if not item_ids:
+            return []
+        stmt = stmt.where(OperationItemRecord.id.in_(item_ids))
+    rows = list(session.scalars(stmt).all())
+    rows.sort(
+        key=lambda r: (
+            r.executed_at.timestamp() if r.executed_at is not None else 0.0,
+            r.id,
+        ),
+        reverse=True,
+    )
+    return rows

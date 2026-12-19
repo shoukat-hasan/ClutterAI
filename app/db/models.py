@@ -38,6 +38,9 @@ class ScanSession(Base):
     total_files: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     processed_files: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     skipped_files: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    skipped_projects: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     started_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utcnow
     )
@@ -181,4 +184,60 @@ class PlanItemRecord(Base):
     __table_args__ = (
         UniqueConstraint("plan_id", "file_id", name="uq_plan_items_plan_file"),
         Index("ix_plan_items_plan_id", "plan_id"),
+    )
+
+
+class OperationRecord(Base):
+    """Represents one execution run of an approved organization plan."""
+
+    __tablename__ = "operations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    plan_id: Mapped[int] = mapped_column(
+        ForeignKey("organization_plans.id", ondelete="CASCADE"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="executing")
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    app_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_dirs_json: Mapped[str] = mapped_column(
+        Text, nullable=False, default="[]", server_default="[]"
+    )
+
+    plan: Mapped[OrganizationPlanRecord] = relationship()
+    items: Mapped[list[OperationItemRecord]] = relationship(
+        back_populates="operation", cascade="all, delete-orphan"
+    )
+
+
+class OperationItemRecord(Base):
+    """Journal row for a single file move inside an Operation."""
+
+    __tablename__ = "operation_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    operation_id: Mapped[int] = mapped_column(
+        ForeignKey("operations.id", ondelete="CASCADE"), nullable=False
+    )
+    plan_item_id: Mapped[int] = mapped_column(
+        ForeignKey("plan_items.id", ondelete="CASCADE"), nullable=False
+    )
+    source_path: Mapped[str] = mapped_column(Text, nullable=False)
+    destination_path: Mapped[str] = mapped_column(Text, nullable=False)
+    sha256_before: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    size_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reversal_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reversed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    operation: Mapped[OperationRecord] = relationship(back_populates="items")
+    plan_item: Mapped[PlanItemRecord] = relationship()
+
+    __table_args__ = (
+        Index("ix_operation_items_operation_id", "operation_id"),
+        Index("ix_operation_items_status", "status"),
     )

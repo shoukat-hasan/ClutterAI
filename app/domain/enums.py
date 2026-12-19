@@ -27,6 +27,14 @@ class OpStatus(StrEnum):
     IN_PROGRESS = "in_progress"
     DONE = "done"
     FAILED = "failed"
+    NOT_STARTED = "not_started"
+
+
+class OperationStatus(StrEnum):
+    EXECUTING = "executing"
+    COMPLETED = "completed"
+    PARTIALLY_COMPLETED = "partially_completed"
+    FAILED = "failed"
 
 
 class ConfidenceBand(StrEnum):

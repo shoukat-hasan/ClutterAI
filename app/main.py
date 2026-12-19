@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from app.config import get_db_path, get_logs_dir
 from app.context import build_app_context
 from app.db.models import Base
+from app.safety.recovery import CrashRecovery
 from app.ui.fonts import load_bundled_fonts
 from app.ui.main_window import MainWindow
 from app.ui.theme import apply_theme
@@ -89,6 +90,14 @@ def main() -> int:
     db_path = get_db_path()
     context = build_app_context(db_path=db_path)
     _ensure_database_ready(db_path, context.engine)
+
+    # Read-only disk crash reconciliation BEFORE constructing/showing MainWindow.
+    try:
+        recovery_reports = CrashRecovery(context.session_factory).reconcile_all()
+        if recovery_reports:
+            context.history_service.set_recovery_reports(recovery_reports)
+    except Exception as exc:
+        logger.warning("Startup crash recovery encountered an error: {}", exc)
 
     fonts = load_bundled_fonts()
     apply_theme(app, context.settings.theme, fonts=fonts)

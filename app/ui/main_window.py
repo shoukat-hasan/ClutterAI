@@ -6,12 +6,13 @@ import ctypes
 import ctypes.wintypes
 import sys
 
-from PySide6.QtCore import QByteArray, QEvent, Qt
-from PySide6.QtGui import QMouseEvent
+from PySide6.QtCore import QByteArray, QEvent, Qt, QTimer
+from PySide6.QtGui import QCloseEvent, QMouseEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMessageBox,
     QProgressBar,
     QPushButton,
     QStackedWidget,
@@ -20,10 +21,15 @@ from PySide6.QtWidgets import (
 )
 
 from app.context import AppContext
+from app.domain.enums import PlanStatus
 from app.services.classification_service import AnalysisSummaryDTO
+from app.services.execution_service import ExecutionError
 from app.services.scan_service import ScanResultPayload
+from app.services.undo_service import UndoError
+from app.ui.activity_history import ActivityHistoryScreen
 from app.ui.classification_review import ClassificationReviewScreen
 from app.ui.dashboard import DashboardScreen
+from app.ui.execution_progress import ExecutionProgressScreen
 from app.ui.mode_strip import ModeStrip
 from app.ui.organization_preview import OrganizationPreviewScreen
 from app.ui.scan_results import ScanResultsScreen
@@ -112,6 +118,12 @@ class MainWindow(QMainWindow):
 
         self._analyzed_session_id: int | None = None
         self._active_plan_id: int | None = None
+        self._last_op_id: int | None = None
+        self._exec_signals = None
+        self._exec_token = None
+        self._undo_signals = None
+        self._undo_token = None
+        self._exec_total = 0
 
         self._dashboard = DashboardScreen(context.scan_service, context.settings_service, self)
         self._scan_results = ScanResultsScreen(
@@ -121,18 +133,16 @@ class MainWindow(QMainWindow):
             context.classification_service, context.extraction_service, self
         )
         self._plan_preview = OrganizationPreviewScreen(context.plan_service, self)
+        self._execution_screen = ExecutionProgressScreen(self)
+        self._history_screen = ActivityHistoryScreen(context.history_service, self)
         self._settings_screen = SettingsScreen(context.settings_service, self)
-        self._history_placeholder = _PlaceholderScreen(
-            "History",
-            "Session timeline and undo rewind arrive in Milestone 6.",
-            self,
-        )
 
         self._stack.addWidget(self._dashboard)
         self._stack.addWidget(self._scan_results)
         self._stack.addWidget(self._review_screen)
         self._stack.addWidget(self._plan_preview)
-        self._stack.addWidget(self._history_placeholder)
+        self._stack.addWidget(self._execution_screen)
+        self._stack.addWidget(self._history_screen)
         self._stack.addWidget(self._settings_screen)
 
         self._mode_strip = ModeStrip(self)
@@ -146,6 +156,8 @@ class MainWindow(QMainWindow):
         )
         # Ensure nothing starts focused on initial window display
         self.setFocus(Qt.FocusReason.OtherFocusReason)
+        if context.history_service.recovery_reports:
+            QTimer.singleShot(0, self.show_recovery_prompt_if_needed)
 
     def _build_title_bar(self) -> QWidget:
         """Build custom title bar widget containing wordmark, StageBar, and window buttons."""
@@ -202,6 +214,13 @@ class MainWindow(QMainWindow):
         self._scan_results.extraction_stopped.connect(self._on_extraction_stopped)
         self._review_screen.build_plan_requested.connect(self._build_and_open_plan)
         self._plan_preview.plan_cancelled.connect(self._on_plan_cancelled)
+        self._plan_preview.apply_requested.connect(self._start_execution)
+        self._execution_screen.stop_requested.connect(self._cancel_active_write)
+        self._execution_screen.done_clicked.connect(self._show_dashboard)
+        self._execution_screen.undo_all_requested.connect(self._start_undo_operation)
+        self._mode_strip.undo_requested.connect(self._on_mode_strip_undo)
+        self._history_screen.undo_operation_requested.connect(self._start_undo_operation)
+        self._history_screen.undo_items_requested.connect(self._start_undo_items)
 
     def _sync_maximize_glyph(self) -> None:
         """Keep the maximize/restore button glyph synchronized with window state."""
@@ -216,14 +235,31 @@ class MainWindow(QMainWindow):
         self._sync_maximize_glyph()
 
     def _on_stage_selected(self, stage: str) -> None:
+        if self._context.execution_service.is_write_running:
+            self._stage_bar.set_active_stage("apply")
+            return
         if stage == "scan":
             self._show_dashboard()
         elif stage == "review":
             self._open_review()
         elif stage == "plan":
             self._open_plan()
+        elif stage == "apply":
+            self._open_apply()
         elif stage in {"history", "settings"}:
             self._open_utility(stage)
+
+    def _open_apply(self) -> None:
+        if self._active_plan_id is not None:
+            plan = self._context.plan_service.get_plan(self._active_plan_id)
+            if plan.status == PlanStatus.AWAITING_APPROVAL.value:
+                self._plan_preview.load_plan(plan)
+                self._stage_bar.set_active_stage("plan")
+                self._stack.setCurrentWidget(self._plan_preview)
+                self._plan_preview.seal.setFocus(Qt.FocusReason.TabFocusReason)
+                return
+        self._stage_bar.set_active_stage("apply")
+        self._stack.setCurrentWidget(self._execution_screen)
 
     def _open_review(self) -> None:
         if self._analyzed_session_id is not None:
@@ -244,7 +280,9 @@ class MainWindow(QMainWindow):
         plan = self._context.plan_service.build_plan(self._analyzed_session_id)
         self._active_plan_id = plan.id
         self._stage_bar.set_stage_enabled("plan", True)
-        self._stage_bar.set_stage_enabled("apply", False)
+        self._stage_bar.set_stage_enabled(
+            "apply", plan.status == PlanStatus.AWAITING_APPROVAL.value
+        )
         self._plan_preview.load_plan(plan)
         self._stage_bar.set_active_stage("plan")
         self._stack.setCurrentWidget(self._plan_preview)
@@ -254,6 +292,247 @@ class MainWindow(QMainWindow):
             cloud_enabled=self._context.settings.cloud_enabled,
             file_count=plan.stats.total,
         )
+
+    def _start_execution(self, plan_id: int) -> None:
+        if self._context.execution_service.is_write_running:
+            return
+        try:
+            plan = self._context.plan_service.get_plan(plan_id)
+            total = plan.stats.will_move
+            self._exec_total = total
+            signals, token = self._context.execution_service.approve_and_execute(plan_id)
+        except (ExecutionError, Exception) as exc:
+            self._mode_strip.set_state(
+                "read_only",
+                str(exc),
+                cloud_enabled=self._context.settings.cloud_enabled,
+            )
+            return
+
+        self._exec_signals = signals
+        self._exec_token = token
+        self._execution_screen.show_running(total)
+        self._set_nav_locked(True)
+        self._stage_bar.set_active_stage("apply")
+        self._stack.setCurrentWidget(self._execution_screen)
+        self._mode_strip.set_state(
+            "writing",
+            f"Moving files. Don't close ClutterAI. 0 of {total:,}",
+            cloud_enabled=self._context.settings.cloud_enabled,
+        )
+
+        signals.progress.connect(self._on_execution_progress)
+        signals.finished.connect(self._on_execution_finished)
+        signals.cancelled.connect(self._on_execution_cancelled)
+        signals.failed.connect(self._on_execution_failed)
+
+    def _cancel_active_write(self) -> None:
+        if self._context.undo_service.is_undoing:
+            self._context.undo_service.cancel()
+        else:
+            self._context.execution_service.cancel()
+
+    def _start_resume(self, op_id: int) -> None:
+        if self._context.execution_service.is_write_running:
+            return
+        detail = self._context.history_service.get_operation(op_id)
+        remaining = detail.summary.not_started_count if detail is not None else 0
+        try:
+            signals, token = self._context.execution_service.resume(op_id)
+        except ExecutionError as exc:
+            self._mode_strip.set_state(
+                "read_only",
+                str(exc),
+                cloud_enabled=self._context.settings.cloud_enabled,
+            )
+            return
+
+        self._last_op_id = op_id
+        self._exec_signals = signals
+        self._exec_token = token
+        self._exec_total = remaining
+        self._execution_screen.show_running(remaining, heading="Resuming file moves")
+        self._set_nav_locked(True)
+        self._stage_bar.set_active_stage("apply")
+        self._stack.setCurrentWidget(self._execution_screen)
+        self._mode_strip.set_state(
+            "writing",
+            f"Moving files. Don't close ClutterAI. 0 of {remaining:,}",
+            cloud_enabled=self._context.settings.cloud_enabled,
+        )
+        signals.progress.connect(self._on_execution_progress)
+        signals.finished.connect(self._on_execution_finished)
+        signals.cancelled.connect(self._on_execution_cancelled)
+        signals.failed.connect(self._on_execution_failed)
+
+    def _on_mode_strip_undo(self) -> None:
+        if self._last_op_id is not None:
+            self._start_undo_operation(self._last_op_id)
+
+    def _start_undo_operation(self, op_id: int) -> None:
+        self._begin_undo(op_id, item_ids=None)
+
+    def _start_undo_items(self, op_id: int, item_ids: list[int]) -> None:
+        self._begin_undo(op_id, item_ids=item_ids)
+
+    def _begin_undo(self, op_id: int, item_ids: list[int] | None) -> None:
+        if self._context.execution_service.is_write_running:
+            return
+        detail = self._context.history_service.get_operation(op_id)
+        total = (
+            len(item_ids)
+            if item_ids is not None
+            else (detail.summary.eligible_undo_count if detail is not None else 0)
+        )
+        try:
+            if item_ids is None:
+                signals, token = self._context.undo_service.undo_operation(op_id)
+            else:
+                signals, token = self._context.undo_service.undo_items(op_id, item_ids)
+        except UndoError as exc:
+            self._mode_strip.set_state(
+                "read_only",
+                str(exc),
+                cloud_enabled=self._context.settings.cloud_enabled,
+            )
+            return
+
+        self._last_op_id = op_id
+        self._undo_signals = signals
+        self._undo_token = token
+        self._execution_screen.show_running(total, heading="Restoring files")
+        self._set_nav_locked(True)
+        self._stage_bar.set_active_stage("apply")
+        self._stack.setCurrentWidget(self._execution_screen)
+        self._mode_strip.set_state(
+            "writing",
+            f"Restoring files. Don't close ClutterAI. 0 of {total:,}",
+            cloud_enabled=self._context.settings.cloud_enabled,
+        )
+        signals.progress.connect(self._on_undo_progress)
+        signals.finished.connect(self._on_undo_finished)
+        signals.cancelled.connect(self._on_undo_cancelled)
+        signals.failed.connect(self._on_undo_failed)
+
+    def _on_undo_progress(self, done: int, total: int, current_file: str) -> None:
+        self._execution_screen.update_progress(done, total, current_file)
+        self._mode_strip.set_state(
+            "writing",
+            f"Restoring files. Don't close ClutterAI. {done:,} of {total:,}",
+            cloud_enabled=self._context.settings.cloud_enabled,
+        )
+
+    def _on_undo_finished(self, result) -> None:
+        self._restore_nav_after_execution()
+        attention = result.failed_count + result.edited_count + result.conflict_count
+        self._execution_screen.show_undo_summary(
+            restored_count=result.restored_count,
+            attention_count=attention,
+            failed_count=result.failed_count,
+            remaining_eligible=result.remaining_eligible,
+            op_id=result.operation_id,
+            stopped=result.cancelled,
+        )
+        self._mode_strip.set_state(
+            "done",
+            f"Restored. {result.restored_count:,} files are back where they were. "
+            f"{attention:,} need attention.",
+            cloud_enabled=self._context.settings.cloud_enabled,
+            undo_available=result.remaining_eligible > 0,
+        )
+        self._history_screen.refresh(select_op_id=result.operation_id)
+
+    def _on_undo_cancelled(self) -> None:
+        self._restore_nav_after_execution()
+        op_id = self._context.undo_service.last_operation_id
+        detail = self._context.history_service.get_operation(op_id) if op_id is not None else None
+        if detail is not None:
+            s = detail.summary
+            attention = s.eligible_undo_count
+            self._execution_screen.show_undo_summary(
+                restored_count=s.restored_count,
+                attention_count=attention,
+                failed_count=0,
+                remaining_eligible=s.eligible_undo_count,
+                op_id=s.id,
+                stopped=True,
+            )
+            self._mode_strip.set_state(
+                "done",
+                f"Restored. {s.restored_count:,} files are back where they were. "
+                f"{attention:,} need attention.",
+                cloud_enabled=self._context.settings.cloud_enabled,
+                undo_available=s.eligible_undo_count > 0,
+            )
+            self._history_screen.refresh(select_op_id=s.id)
+
+    def _on_undo_failed(self, error_message: str) -> None:
+        self._restore_nav_after_execution()
+        self._mode_strip.set_state(
+            "read_only",
+            error_message,
+            cloud_enabled=self._context.settings.cloud_enabled,
+        )
+
+    def _set_nav_locked(self, locked: bool) -> None:
+        self._stage_bar.set_stage_enabled("scan", not locked)
+        self._stage_bar.set_stage_enabled("review", not locked and self._analyzed_session_id is not None)
+        self._stage_bar.set_stage_enabled("plan", not locked and self._active_plan_id is not None)
+        self._stage_bar.set_stage_enabled("apply", True)
+        self._stage_bar.set_stage_enabled("history", not locked)
+        self._stage_bar.set_stage_enabled("settings", not locked)
+
+    def _restore_nav_after_execution(self) -> None:
+        self._set_nav_locked(False)
+
+    def _on_execution_progress(self, done: int, total: int, current_file: str) -> None:
+        self._execution_screen.update_progress(done, total, current_file)
+        self._mode_strip.set_state(
+            "writing",
+            f"Moving files. Don't close ClutterAI. {done:,} of {total:,}",
+            cloud_enabled=self._context.settings.cloud_enabled,
+        )
+
+    def _on_execution_finished(self, result) -> None:
+        self._last_op_id = result.operation_id
+        self._restore_nav_after_execution()
+        op = self._context.execution_service.get_operation(result.operation_id)
+        if op is not None:
+            self._execution_screen.show_summary(op, stopped=False)
+            self._mode_strip.set_state(
+                "done",
+                f"Done. {op.moved_count:,} moved, {op.left_for_review_count:,} left for review.",
+                cloud_enabled=self._context.settings.cloud_enabled,
+                undo_available=op.moved_count > 0,
+            )
+            self._history_screen.refresh(select_op_id=op.id)
+
+    def _on_execution_cancelled(self) -> None:
+        self._restore_nav_after_execution()
+        op_id = self._context.execution_service.last_operation_id
+        self._last_op_id = op_id
+        op = self._context.execution_service.get_operation(op_id) if op_id is not None else None
+        if op is not None:
+            self._execution_screen.show_summary(op, stopped=True)
+            self._mode_strip.set_state(
+                "done",
+                f"Stopped. {op.moved_count:,} files moved, {op.not_started_count:,} not touched.",
+                cloud_enabled=self._context.settings.cloud_enabled,
+                undo_available=op.moved_count > 0,
+            )
+            self._history_screen.refresh(select_op_id=op.id)
+
+    def _on_execution_failed(self, error_message: str) -> None:
+        self._restore_nav_after_execution()
+        self._mode_strip.set_state(
+            "read_only",
+            error_message,
+            cloud_enabled=self._context.settings.cloud_enabled,
+        )
+        if self._active_plan_id is not None:
+            plan = self._context.plan_service.get_plan(self._active_plan_id)
+            self._plan_preview.load_plan(plan)
+            self._stack.setCurrentWidget(self._plan_preview)
 
     def _on_plan_cancelled(self, message: str) -> None:
         self._active_plan_id = None
@@ -272,7 +551,32 @@ class MainWindow(QMainWindow):
             self._settings_screen.refresh_ocr_status()
             self._stack.setCurrentWidget(self._settings_screen)
         elif stage == "history":
-            self._stack.setCurrentWidget(self._history_placeholder)
+            self._history_screen.refresh()
+            self._stack.setCurrentWidget(self._history_screen)
+
+    def show_recovery_prompt_if_needed(self) -> None:
+        """Show startup recovery modal if CrashRecovery reconciled an interrupted operation."""
+        report = self._context.history_service.latest_recovery_report
+        if report is None:
+            return
+        self._context.history_service.clear_recovery_reports()
+
+        box = QMessageBox(self)
+        box.setWindowTitle("ClutterAI recovery")
+        box.setText(report.message)
+        resume_btn = box.addButton("Resume", QMessageBox.ButtonRole.AcceptRole)
+        undo_btn = box.addButton("Undo what moved", QMessageBox.ButtonRole.ActionRole)
+        box.addButton("Leave as is", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(resume_btn)
+        box.exec()
+
+        clicked = box.clickedButton()
+        if clicked is resume_btn:
+            self._start_resume(report.operation_id)
+        elif clicked is undo_btn:
+            self._start_undo_operation(report.operation_id)
+        else:
+            self._history_screen.refresh(select_op_id=report.operation_id)
 
     def _show_dashboard(self) -> None:
         self._stage_bar.set_active_stage("scan")
@@ -299,9 +603,13 @@ class MainWindow(QMainWindow):
             if existing_plan is not None:
                 self._active_plan_id = existing_plan.id
                 self._stage_bar.set_stage_enabled("plan", True)
+                self._stage_bar.set_stage_enabled(
+                    "apply", existing_plan.status == PlanStatus.AWAITING_APPROVAL.value
+                )
             else:
                 self._active_plan_id = None
                 self._stage_bar.set_stage_enabled("plan", False)
+                self._stage_bar.set_stage_enabled("apply", False)
 
     def _on_scan_started(self) -> None:
         self._title_progress.show()
@@ -358,6 +666,25 @@ class MainWindow(QMainWindow):
             "Read-only. No files have been changed.",
             cloud_enabled=self._context.settings.cloud_enabled,
         )
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        """Confirm before closing if any file operation (execute/resume/undo) is running."""
+        if self._context.execution_service.is_write_running:
+            box = QMessageBox(self)
+            box.setWindowTitle("Files are being moved")
+            box.setText("Files are being moved. Stop and close?")
+            stop_btn = box.addButton("Stop", QMessageBox.ButtonRole.AcceptRole)
+            box.addButton("Keep running", QMessageBox.ButtonRole.RejectRole)
+            box.setDefaultButton(stop_btn)
+            box.exec()
+            if box.clickedButton() is stop_btn:
+                self._cancel_active_write()
+                self._context.job_runner.wait_for_done(10000)
+                event.accept()
+            else:
+                event.ignore()
+            return
+        super().closeEvent(event)
 
     def changeEvent(self, event: QEvent) -> None:
         """Update window controls when maximized/restored externally or via double-click."""

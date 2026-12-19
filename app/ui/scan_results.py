@@ -208,6 +208,7 @@ class ScanResultsScreen(QWidget):
         self._classification_service = classification_service
         self._current_session_id: int | None = None
         self._current_skipped_count = 0
+        self._current_skipped_projects = 0
         self._current_skipped_reasons: dict[str, int] = {}
         self._active_signals: JobSignals | None = None
         self._active_token: CancelToken | None = None
@@ -337,6 +338,15 @@ class ScanResultsScreen(QWidget):
         self._skipped_label.setObjectName("SoftText")
         self._skipped_label.setWordWrap(True)
         rail_col.addWidget(self._skipped_label)
+
+        self._skipped_projects_label = QLabel("", page)
+        self._skipped_projects_label.setObjectName("SoftText")
+        self._skipped_projects_label.setWordWrap(True)
+        self._skipped_projects_label.setToolTip(
+            "Looks like a software project. Moving files out could break it."
+        )
+        self._skipped_projects_label.hide()
+        rail_col.addWidget(self._skipped_projects_label)
         body.addLayout(rail_col)
 
         # Right virtualized results table
@@ -423,6 +433,7 @@ class ScanResultsScreen(QWidget):
 
         self._current_session_id = session_id
         self._current_skipped_count = summary.skipped_files
+        self._current_skipped_projects = summary.skipped_projects
         self._current_skipped_reasons = {}
         self._title_label.setText(f"Scan results — {Path(summary.root_path).name or summary.root_path}")
         self._folder_label.setText(summary.root_path)
@@ -430,6 +441,7 @@ class ScanResultsScreen(QWidget):
         self._populate_results(
             items,
             skipped_count=summary.skipped_files,
+            skipped_projects=summary.skipped_projects,
             skipped_reasons={},
         )
 
@@ -444,12 +456,14 @@ class ScanResultsScreen(QWidget):
         self._back_btn.setEnabled(True)
         self._current_session_id = payload.session_id
         self._current_skipped_count = payload.skipped_files
+        self._current_skipped_projects = payload.skipped_projects
         self._current_skipped_reasons = payload.skipped_reasons
         self._title_label.setText(f"Scan results — {Path(payload.root_path).name or payload.root_path}")
         items = self._scan_service.list_files(payload.session_id)
         self._populate_results(
             items,
             skipped_count=payload.skipped_files,
+            skipped_projects=payload.skipped_projects,
             skipped_reasons=payload.skipped_reasons,
         )
         self.scan_completed.emit(payload)
@@ -514,6 +528,7 @@ class ScanResultsScreen(QWidget):
             self._populate_results(
                 items,
                 skipped_count=self._current_skipped_count,
+                skipped_projects=self._current_skipped_projects,
                 skipped_reasons=self._current_skipped_reasons,
             )
         self.extraction_completed.emit(summary)
@@ -535,6 +550,7 @@ class ScanResultsScreen(QWidget):
             self._populate_results(
                 items,
                 skipped_count=self._current_skipped_count,
+                skipped_projects=self._current_skipped_projects,
                 skipped_reasons=self._current_skipped_reasons,
             )
         self.extraction_stopped.emit()
@@ -557,6 +573,7 @@ class ScanResultsScreen(QWidget):
         items: list[ScannedFileItem],
         *,
         skipped_count: int,
+        skipped_projects: int = 0,
         skipped_reasons: dict[str, int],
     ) -> None:
         self._table_model.set_items(items)
@@ -605,6 +622,16 @@ class ScanResultsScreen(QWidget):
             self._skipped_label.setText(f"Skipped {skipped_count:,} ({reason_parts})")
         else:
             self._skipped_label.setText(f"Skipped {skipped_count:,}")
+
+        if skipped_projects > 0:
+            noun = "folder" if skipped_projects == 1 else "folders"
+            self._skipped_projects_label.setText(
+                f"Skipped {skipped_projects:,} software project {noun}"
+            )
+            self._skipped_projects_label.show()
+        else:
+            self._skipped_projects_label.clear()
+            self._skipped_projects_label.hide()
 
         self._view_stack.setCurrentWidget(self._results_page)
 

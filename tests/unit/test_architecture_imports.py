@@ -31,8 +31,12 @@ APP_DATA_WRITER_ALLOWLIST: frozenset[str] = frozenset(
 )
 FS_MUTATION_EXEMPT: frozenset[str] = frozenset({"app/safety/fs_ops.py"})
 
-_FORBIDDEN_OS_CALLS = frozenset({"replace", "rename", "remove", "unlink"})
-_FORBIDDEN_SHUTIL_CALLS = frozenset({"move", "rmtree"})
+_FORBIDDEN_OS_CALLS = frozenset(
+    {"replace", "rename", "remove", "unlink", "rmdir", "mkdir", "makedirs"}
+)
+_FORBIDDEN_SHUTIL_CALLS = frozenset(
+    {"move", "rmtree", "copy", "copy2", "copyfile", "copytree", "copystat", "copymode"}
+)
 _FORBIDDEN_PATH_METHODS = frozenset({"unlink", "rename", "rmdir"})
 
 

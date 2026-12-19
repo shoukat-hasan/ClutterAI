@@ -197,3 +197,35 @@ def test_scanner_detects_cloud_only_and_keeps_generic_reparse_points(
     assert set(by_name.keys()) == {"local.txt", "cloud_bill.pdf"}
     assert by_name["local.txt"].is_cloud_only is False
     assert by_name["cloud_bill.pdf"].is_cloud_only is True
+
+
+def test_scanner_skips_project_markers_and_excluded_dirs(tmp_path: Path) -> None:
+    # Three distinct software project folders
+    p1 = tmp_path / "proj_node"
+    (p1 / "node_modules").mkdir(parents=True)
+    (p1 / "package.json").write_text("{}", encoding="utf-8")
+    (p1 / "node_modules" / "lib.txt").write_text("skip", encoding="utf-8")
+    (p1 / "readme.txt").write_text("skip", encoding="utf-8")
+
+    p2 = tmp_path / "proj_py"
+    p2.mkdir()
+    (p2 / "pyproject.toml").write_text("[project]", encoding="utf-8")
+    (p2 / "notes.txt").write_text("skip", encoding="utf-8")
+
+    p3 = tmp_path / "proj_dotnet"
+    p3.mkdir()
+    (p3 / "MyApp.sln").write_text("", encoding="utf-8")
+    (p3 / "spec.txt").write_text("skip", encoding="utf-8")
+
+    # Excluded directory without marker file
+    venv = tmp_path / ".venv"
+    venv.mkdir()
+    (venv / "inside.txt").write_text("skip", encoding="utf-8")
+
+    # One real user document outside projects
+    (tmp_path / "invoice.txt").write_text("keep", encoding="utf-8")
+
+    stats = ScanStats()
+    results = FolderScanner().scan(tmp_path, stats=stats)
+    assert [r.filename for r in results] == ["invoice.txt"]
+    assert stats.skipped_projects == 3

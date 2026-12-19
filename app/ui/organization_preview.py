@@ -45,6 +45,7 @@ from app.domain.enums import ItemAction, PlanStatus
 from app.services.plan_service import PlanDTO, PlanItemDTO, PlanService
 from app.ui.motion import duration_ms
 from app.ui.widgets.index_tab import paint_index_tab
+from app.ui.widgets.seal import SealWidget
 
 _DRIFT_MIME = "application/x-clutterai-plan-item-id"
 _MARKER_HEX = "#E6F23C"
@@ -440,6 +441,7 @@ class OrganizationPreviewScreen(QWidget):
     """Drift view showing messy Now tree vs organized After tree with reassignment."""
 
     plan_cancelled = Signal(str)
+    apply_requested = Signal(int)  # plan_id
 
     def __init__(self, plan_service: PlanService, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -528,7 +530,7 @@ class OrganizationPreviewScreen(QWidget):
 
         root.addWidget(self._drift_area, 1)
 
-        # Summary & Cancel bar (no Apply/Seal in Sprint 3)
+        # Summary, Cancel & Seal bar
         footer = QHBoxLayout()
         footer.setSpacing(16)
 
@@ -536,6 +538,8 @@ class OrganizationPreviewScreen(QWidget):
         self._summary_label.setStyleSheet("font-weight: 500;")
         self._summary_label.setAccessibleName("Plan summary counts")
 
+        cancel_col = QVBoxLayout()
+        cancel_col.setSpacing(2)
         self._cancel_btn = QPushButton("Cancel plan", self)
         self._cancel_btn.setObjectName("TertiaryButton")
         self._cancel_btn.setAccessibleName("Cancel plan")
@@ -544,10 +548,16 @@ class OrganizationPreviewScreen(QWidget):
 
         nothing_moved = QLabel("Nothing will be moved.", self)
         nothing_moved.setObjectName("SoftText")
+        cancel_col.addWidget(self._cancel_btn)
+        cancel_col.addWidget(nothing_moved)
+
+        self._seal = SealWidget(self)
+        self._seal.setEnabled(False)
+        self._seal.approved.connect(self._on_seal_approved)
 
         footer.addWidget(self._summary_label, 1)
-        footer.addWidget(self._cancel_btn)
-        footer.addWidget(nothing_moved)
+        footer.addLayout(cancel_col)
+        footer.addWidget(self._seal, 0, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight)
         root.addLayout(footer)
 
         self._anim = QVariantAnimation(self)
@@ -584,6 +594,10 @@ class OrganizationPreviewScreen(QWidget):
             PlanStatus.APPROVED.value,
         }
         self._cancel_btn.setEnabled(can_cancel)
+
+        can_apply = plan.status == PlanStatus.AWAITING_APPROVAL.value
+        self._seal.reset()
+        self._seal.setEnabled(can_apply)
 
         if plan.items:
             target_fid = self._selected_file_id or plan.items[0].file_id
@@ -725,3 +739,14 @@ class OrganizationPreviewScreen(QWidget):
         cancelled = self._plan_service.cancel_plan(self._plan.id)
         self.load_plan(cancelled)
         self.plan_cancelled.emit(cancelled.message or "Plan cancelled. No files were moved.")
+
+    def _on_seal_approved(self) -> None:
+        if self._plan is None:
+            return
+        if self._plan.status != PlanStatus.AWAITING_APPROVAL.value:
+            return
+        self.apply_requested.emit(self._plan.id)
+
+    @property
+    def seal(self) -> SealWidget:
+        return self._seal

@@ -10,10 +10,12 @@ from typing import Callable
 from loguru import logger
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.config import WHOLE_DRIVE_OR_SYSTEM_MESSAGE
 from app.core.scanner import FolderScanner, ScanStats
 from app.db import repositories
 from app.jobs.cancel import CancelToken
 from app.jobs.job_runner import JobRunner, JobSignals
+from app.safety.path_validator import PathValidator, SafetyViolation
 
 
 class ScanError(Exception):
@@ -50,6 +52,7 @@ class ScanSessionSummary:
     skipped_files: int
     started_at: datetime
     completed_at: datetime | None
+    skipped_projects: int = 0
 
 
 @dataclass(frozen=True)
@@ -62,6 +65,7 @@ class ScanResultPayload:
     skipped_files: int
     skipped_reasons: dict[str, int]
     status: str
+    skipped_projects: int = 0
 
 
 class ScanService:
@@ -86,7 +90,12 @@ class ScanService:
             raise ScanError(f"Selected folder does not exist: {root_path}")
         if not root_path.is_dir():
             raise ScanError(f"Selected path is not a folder: {root_path}")
-        return root_path.resolve()
+        resolved = root_path.resolve()
+        try:
+            PathValidator(resolved)
+        except SafetyViolation as exc:
+            raise ScanError(WHOLE_DRIVE_OR_SYSTEM_MESSAGE) from exc
+        return resolved
 
     def run_scan_sync(
         self,
@@ -134,13 +143,15 @@ class ScanService:
                     total_files=stats.discovered_count,
                     processed_files=stats.discovered_count,
                     skipped_files=stats.skipped_count,
+                    skipped_projects=stats.skipped_projects,
                 )
                 db.commit()
                 logger.info(
-                    "Scan finished: status={}, total_files={}, skipped={}",
+                    "Scan finished: status={}, total_files={}, skipped={}, skipped_projects={}",
                     final_status,
                     stats.discovered_count,
                     stats.skipped_count,
+                    stats.skipped_projects,
                 )
                 return ScanResultPayload(
                     session_id=session_id,
@@ -149,6 +160,7 @@ class ScanService:
                     skipped_files=stats.skipped_count,
                     skipped_reasons=dict(stats.skipped_reasons),
                     status=final_status,
+                    skipped_projects=stats.skipped_projects,
                 )
             except Exception as exc:
                 db.rollback()
@@ -159,6 +171,7 @@ class ScanService:
                     total_files=stats.discovered_count,
                     processed_files=stats.discovered_count,
                     skipped_files=stats.skipped_count,
+                    skipped_projects=stats.skipped_projects,
                 )
                 db.commit()
                 logger.exception("Scan failed")
@@ -166,6 +179,8 @@ class ScanService:
 
     def start_scan(self, root: str | Path) -> tuple[JobSignals, CancelToken]:
         """Validate `root` and start an asynchronous scan worker via JobRunner."""
+        if self._job_runner.is_running("execute") or self._job_runner.is_running("undo"):
+            raise ScanError("Cannot start a scan while a file operation is running.")
         root_path = self._validate_root(root)
 
         def _worker(
@@ -216,6 +231,7 @@ class ScanService:
                 skipped_files=row.skipped_files,
                 started_at=row.started_at,
                 completed_at=row.completed_at,
+                skipped_projects=row.skipped_projects,
             )
 
     def get_recent_sessions(self, limit: int = 5) -> list[ScanSessionSummary]:
@@ -232,6 +248,7 @@ class ScanService:
                     skipped_files=row.skipped_files,
                     started_at=row.started_at,
                     completed_at=row.completed_at,
+                    skipped_projects=row.skipped_projects,
                 )
                 for row in rows
             ]

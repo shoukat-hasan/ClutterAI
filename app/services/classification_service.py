@@ -258,6 +258,8 @@ class ClassificationService:
 
     def analyze_session(self, session_id: int) -> tuple[JobSignals, CancelToken]:
         """Single entry point scheduling extract+classify on JobRunner."""
+        if self._job_runner.is_running("execute") or self._job_runner.is_running("undo"):
+            raise ClassificationError("Cannot analyze documents while a file operation is running.")
         with self._session_factory() as db:
             if repositories.get_scan_session(db, session_id) is None:
                 raise ClassificationError(f"Scan session not found: {session_id}")

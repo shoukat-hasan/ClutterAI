@@ -8,8 +8,61 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 APP_NAME = "ClutterAI"
+APP_VERSION = "1.0.0"
 OUTPUT_DIR_NAME = "ClutterAI_Organized"
 ORGANIZED_DIR_NAME = OUTPUT_DIR_NAME
+
+MAX_HASH_SIZE_BYTES = 100 * 1024 * 1024  # 100 MB cap for pre-move SHA-256
+
+# Directory names the scanner and PathValidator never descend into (lowercase comparison)
+SYSTEM_EXCLUDED_DIR_NAMES: frozenset[str] = frozenset(
+    {
+        "$recycle.bin",
+        "system volume information",
+        "appdata",
+    }
+)
+
+PROJECT_EXCLUDED_DIR_NAMES: frozenset[str] = frozenset(
+    {
+        ".git",
+        "node_modules",
+        ".venv",
+        "venv",
+        "__pycache__",
+        "site-packages",
+        ".tox",
+        ".idea",
+        ".vscode",
+        ".next",
+        ".gradle",
+    }
+)
+
+EXCLUDED_DIR_NAMES: frozenset[str] = SYSTEM_EXCLUDED_DIR_NAMES | PROJECT_EXCLUDED_DIR_NAMES
+
+# Files indicating a software project root (lowercase exact names)
+PROJECT_MARKER_FILES: frozenset[str] = frozenset(
+    {
+        "package.json",
+        "pyproject.toml",
+        "requirements.txt",
+        "setup.py",
+        "pom.xml",
+        "build.gradle",
+        "pubspec.yaml",
+        "cargo.toml",
+        "go.mod",
+        "composer.json",
+    }
+)
+
+# Glob patterns indicating a software project root (lowercase)
+PROJECT_MARKER_GLOBS: tuple[str, ...] = ("*.sln", "*.csproj")
+
+WHOLE_DRIVE_OR_SYSTEM_MESSAGE = (
+    "Choose a specific folder, like Downloads or Documents, not a whole drive or a system folder."
+)
 
 # Confidence bands (Architecture.md section 8)
 CONFIDENCE_HIGH_THRESHOLD = 0.90

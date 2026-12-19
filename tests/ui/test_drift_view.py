@@ -163,11 +163,47 @@ def test_main_window_build_plan_enables_plan_stage_not_apply(qtbot, tmp_path: Pa
 
     assert win.stage_bar.is_stage_enabled("plan")
     assert win.stage_bar.active_stage == "plan"
-    assert not win.stage_bar.is_stage_enabled("apply")
+    assert win.stage_bar.is_stage_enabled("apply")
+    assert win._plan_preview.seal.isEnabled()
     assert win.mode_strip.mode == "read_only"
 
     win._plan_preview._on_cancel_plan()
     QApplication.processEvents()
     assert not win.stage_bar.is_stage_enabled("plan")
+    assert not win.stage_bar.is_stage_enabled("apply")
     assert "Plan cancelled" in win.mode_strip.status_text
     win.close()
+
+
+def test_scan_results_shows_skipped_projects_label_and_tooltip(qtbot, tmp_path: Path) -> None:
+    ctx = build_app_context(
+        db_path=tmp_path / "proj_ui.db",
+        settings_path=tmp_path / "settings.json",
+    )
+    Base.metadata.create_all(ctx.engine)
+
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "ok.txt").write_text("hello", encoding="utf-8")
+    for idx in range(3):
+        p = docs / f"project_{idx}"
+        p.mkdir()
+        (p / "package.json").write_text("{}", encoding="utf-8")
+
+    from app.ui.scan_results import ScanResultsScreen
+
+    payload = ctx.scan_service.run_scan_sync(docs)
+    assert payload.skipped_projects == 3
+
+    screen = ScanResultsScreen(ctx.scan_service, ctx.classification_service)
+    qtbot.addWidget(screen)
+    screen.show()
+    screen.load_session(payload.session_id)
+    QApplication.processEvents()
+
+    assert screen._skipped_projects_label.text() == "Skipped 3 software project folders"
+    assert (
+        screen._skipped_projects_label.toolTip()
+        == "Looks like a software project. Moving files out could break it."
+    )
+    screen.close()

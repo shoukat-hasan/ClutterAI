@@ -75,6 +75,14 @@ class JobRunner:
     def __init__(self, pool: QThreadPool | None = None) -> None:
         self._pool = pool or QThreadPool.globalInstance()
         self._active_tokens: dict[str, CancelToken] = {}
+        self._guarded_stages: set[str] = set()
+
+    def set_stage_guard(self, stage: str, active: bool) -> None:
+        """Mark a stage as busy even during transition windows around worker submission."""
+        if active:
+            self._guarded_stages.add(stage)
+        else:
+            self._guarded_stages.discard(stage)
 
     def submit(
         self,
@@ -94,6 +102,10 @@ class JobRunner:
         worker = _CallableWorker(task_fn, token, signals, on_complete=_cleanup)
         self._pool.start(worker)
         return signals, token
+
+    def is_running(self, stage: str) -> bool:
+        """Return True if a job or guard for `stage` is currently active."""
+        return stage in self._active_tokens or stage in self._guarded_stages
 
     def cancel(self, stage: str) -> None:
         """Request cancellation for the active job on `stage`, if any."""

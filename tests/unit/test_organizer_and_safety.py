@@ -3,16 +3,23 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
-from app.config import OUTPUT_DIR_NAME, get_app_data_dir
+from app.config import OUTPUT_DIR_NAME, WHOLE_DRIVE_OR_SYSTEM_MESSAGE, get_app_data_dir
 from app.core.organizer import OrganizerInput, PlanOrganizer, build_destination, folder_name
+from app.core.scanner import FolderScanner, ScanStats
 from app.domain.categories import CATEGORY_TREE, is_needs_review_category
 from app.domain.enums import ItemAction
 from app.safety.conflict_resolver import ConflictResolver
 from app.safety.path_validator import PathValidator, SafetyViolation
+from app.services.scan_service import ScanError, ScanService
+from app.jobs.job_runner import JobRunner
+from app.db.engine import build_engine, build_session_factory
+from app.db.models import Base
 
 
 def test_folder_name_and_all_category_destinations(tmp_path: Path) -> None:
@@ -129,6 +136,106 @@ def test_path_validator_rejects_symlink(tmp_path: Path) -> None:
         pytest.skip("OS does not permit unprivileged symlink creation")
     with pytest.raises(SafetyViolation):
         validator.validate_source(link_path)
+
+
+def test_fake_project_yields_zero_planned_files_and_validator_rejects(tmp_path: Path) -> None:
+    root = tmp_path / "Downloads"
+    root.mkdir()
+    proj = root / "my_web_app"
+    (proj / "node_modules").mkdir(parents=True)
+    (proj / "docs").mkdir(parents=True)
+    (proj / "package.json").write_text('{"name": "app"}', encoding="utf-8")
+    (proj / "node_modules" / "license.txt").write_text("MIT", encoding="utf-8")
+    (proj / "docs" / "readme.md").write_text("# Docs", encoding="utf-8")
+    (proj / "docs" / "notes.txt").write_text("notes", encoding="utf-8")
+
+    stats = ScanStats()
+    scanned = FolderScanner().scan(root, stats=stats)
+    assert scanned == []
+    assert stats.skipped_projects == 1
+
+    # Defence in depth: PathValidator rejects excluded dir names & project subtrees
+    validator = PathValidator(root)
+    with pytest.raises(SafetyViolation):
+        validator.validate_source(proj / "node_modules" / "license.txt")
+    with pytest.raises(SafetyViolation):
+        validator.validate_source(proj / "docs" / "readme.md")
+    with pytest.raises(SafetyViolation):
+        validator.validate_source(proj / "docs" / "notes.txt")
+
+    # Excluded dir without marker file
+    venv_file = root / ".venv" / "readme.txt"
+    venv_file.parent.mkdir(parents=True)
+    venv_file.write_text("venv", encoding="utf-8")
+    with pytest.raises(SafetyViolation):
+        validator.validate_source(venv_file)
+
+    # Normal Downloads-like subfolder is accepted
+    ok_file = root / "receipts" / "bill.txt"
+    ok_file.parent.mkdir()
+    ok_file.write_text("bill", encoding="utf-8")
+    validator.validate_source(ok_file)
+
+
+def test_drive_root_and_profile_root_refused(tmp_path: Path) -> None:
+    engine = build_engine(tmp_path / "guard.db")
+    Base.metadata.create_all(engine)
+    svc = ScanService(build_session_factory(engine), JobRunner())
+
+    if sys.platform == "win32":
+        drive_root = Path(os.environ.get("SystemDrive", "C:") + "\\")
+        with pytest.raises(SafetyViolation):
+            PathValidator(drive_root)
+        with pytest.raises(ScanError, match=WHOLE_DRIVE_OR_SYSTEM_MESSAGE):
+            svc.start_scan(drive_root)
+
+    with pytest.raises(SafetyViolation):
+        PathValidator(Path.home())
+    with pytest.raises(ScanError, match=WHOLE_DRIVE_OR_SYSTEM_MESSAGE):
+        svc.start_scan(Path.home())
+
+    downloads_like = tmp_path / "Downloads"
+    downloads_like.mkdir()
+    PathValidator(downloads_like)  # must not raise
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows directory junctions only")
+def test_path_validator_rejects_junction_source_and_destination(tmp_path: Path) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    target = tmp_path / "outside_target"
+    target.mkdir()
+    (target / "secret.txt").write_text("secret", encoding="utf-8")
+
+    src_junction = root / "j_src"
+    res = subprocess.run(
+        ["cmd", "/c", "mklink", "/J", str(src_junction), str(target)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, f"mklink /J failed: {res.stdout} {res.stderr}"
+
+    org_dir = root / OUTPUT_DIR_NAME
+    org_dir.mkdir()
+    dst_junction = org_dir / "j_dst"
+    res2 = subprocess.run(
+        ["cmd", "/c", "mklink", "/J", str(dst_junction), str(target)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res2.returncode == 0, f"mklink /J failed: {res2.stdout} {res2.stderr}"
+
+    validator = PathValidator(root)
+    with pytest.raises(SafetyViolation):
+        validator.validate_source(src_junction / "secret.txt")
+    with pytest.raises(SafetyViolation):
+        validator.validate_destination(dst_junction / "moved.txt")
+
+    # Remove junctions cleanly without touching target contents
+    subprocess.run(["cmd", "/c", "rmdir", str(src_junction)], check=False)
+    subprocess.run(["cmd", "/c", "rmdir", str(dst_junction)], check=False)
 
 
 def test_conflict_resolver_deterministic_case_insensitive_and_disk(tmp_path: Path) -> None:
