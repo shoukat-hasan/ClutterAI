@@ -6,20 +6,27 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QFormLayout,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QPushButton,
     QScrollArea,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from app import __version__
-from app.config import get_app_data_dir
+from app.config import DEFAULT_CLOUD_LOCAL_ONLY_CATEGORIES, get_app_data_dir
 from app.services.settings_service import SettingsService
 from app.ui.theme import (
     DAYLIGHT_TOKENS,
@@ -181,10 +188,209 @@ class _ThemeCard(QFrame):
         super().mousePressEvent(event)
 
 
+class _ConsentDialog(QDialog):
+    """Plain-language opt-in consent dialog shown before enabling Groq checking."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Check uncertain documents with Groq?")
+        self.setModal(True)
+        self.setMinimumWidth(500)
+        tokens = get_active_tokens()
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 22, 24, 20)
+        layout.setSpacing(14)
+
+        hdr = QHBoxLayout()
+        hdr.setSpacing(10)
+        shield = QLabel(self)
+        shield.setFixedSize(20, 20)
+        shield.setPixmap(make_shield_pixmap(tokens["primary"], 20))
+        heading = QLabel("Before turning on Groq checking", self)
+        heading.setStyleSheet("font-weight: 600; font-size: 18px;")
+        hdr.addWidget(shield)
+        hdr.addWidget(heading, 1)
+        layout.addLayout(hdr)
+
+        sent_card = QFrame(self)
+        sent_card.setObjectName("SurfacePanel")
+        sc_layout = QVBoxLayout(sent_card)
+        sc_layout.setContentsMargins(16, 12, 16, 12)
+        sc_layout.setSpacing(4)
+        sc_title = QLabel("What is sent", sent_card)
+        sc_title.setObjectName("SectionEyebrow")
+        sc_body = QLabel(
+            "Only when a document is uncertain, ClutterAI sends a short excerpt of up to "
+            "2,000 characters with CNIC, IBAN, emails, phone numbers, and long digit runs "
+            "masked. The file itself is never uploaded.",
+            sent_card,
+        )
+        sc_body.setObjectName("SoftText")
+        sc_body.setWordWrap(True)
+        sc_layout.addWidget(sc_title)
+        sc_layout.addWidget(sc_body)
+        layout.addWidget(sent_card)
+
+        never_card = QFrame(self)
+        never_card.setObjectName("SurfacePanel")
+        nc_layout = QVBoxLayout(never_card)
+        nc_layout.setContentsMargins(16, 12, 16, 12)
+        nc_layout.setSpacing(4)
+        nc_title = QLabel("What is never sent", never_card)
+        nc_title.setObjectName("SectionEyebrow")
+        nc_body = QLabel(
+            "Sensitive categories (Bank Statements, Identity Documents, Tax Documents, "
+            "Medical Reports, Prescriptions, Lab Reports) and any file ClutterAI detects "
+            "as sensitive on this PC.",
+            never_card,
+        )
+        nc_body.setObjectName("SoftText")
+        nc_body.setWordWrap(True)
+        nc_layout.addWidget(nc_title)
+        nc_layout.addWidget(nc_body)
+        layout.addWidget(never_card)
+
+        off_note = QLabel("You can turn this off at any time in Settings.", self)
+        off_note.setObjectName("SoftText")
+        layout.addWidget(off_note)
+
+        buttons = QDialogButtonBox(self)
+        self._cancel_btn = buttons.addButton("Keep off", QDialogButtonBox.ButtonRole.RejectRole)
+        self._cancel_btn.setObjectName("SecondaryButton")
+        self._accept_btn = buttons.addButton("Turn on Groq", QDialogButtonBox.ButtonRole.AcceptRole)
+        self._accept_btn.setObjectName("PrimaryButton")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+
+class _CloudAuditDialog(QDialog):
+    """Themed cloud_audit dialog (file name, time, character count) with zero document text."""
+
+    def __init__(self, settings_service: SettingsService, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("View what was sent")
+        self.setMinimumSize(620, 400)
+        self.resize(660, 430)
+        tokens = get_active_tokens()
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 22, 24, 20)
+        layout.setSpacing(14)
+
+        rows = settings_service.list_cloud_audit()
+
+        # Header row matching the rest of ClutterAI
+        hdr = QHBoxLayout()
+        hdr.setSpacing(12)
+        icon_lbl = QLabel(self)
+        icon_lbl.setFixedSize(22, 22)
+        icon_lbl.setPixmap(make_shield_pixmap(tokens["ok"], 22))
+        hdr.addWidget(icon_lbl, 0, Qt.AlignmentFlag.AlignTop)
+
+        title_col = QVBoxLayout()
+        title_col.setSpacing(2)
+        title_lbl = QLabel("What was sent", self)
+        title_lbl.setStyleSheet("font-weight: 600; font-size: 20px;")
+        subtitle_lbl = QLabel(
+            "ClutterAI records only the file name, time, and masked excerpt length. "
+            "No document text is stored.",
+            self,
+        )
+        subtitle_lbl.setObjectName("SoftText")
+        subtitle_lbl.setWordWrap(True)
+        title_col.addWidget(title_lbl)
+        title_col.addWidget(subtitle_lbl)
+        hdr.addLayout(title_col, 1)
+
+        count_text = "1 excerpt" if len(rows) == 1 else f"{len(rows):,} excerpts"
+        count_pill = QLabel(count_text, self)
+        count_pill.setObjectName("FactPill" if rows else "StatusPillMuted")
+        count_pill.setFixedHeight(26)
+        hdr.addWidget(count_pill, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addLayout(hdr)
+
+        # Table card (always created so programmatic checks work)
+        self._table = QTableWidget(len(rows), 3, self)
+        self._table.setHorizontalHeaderLabels(["File name", "Time", "Characters"])
+        self._table.verticalHeader().setVisible(False)
+        self._table.verticalHeader().setDefaultSectionSize(40)
+        self._table.setShowGrid(False)
+        self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self._table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self._table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self._table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self._table.horizontalHeader().setDefaultAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
+        self._table.setAccessibleName("Cloud audit log table")
+
+        for idx, entry in enumerate(rows):
+            name_item = QTableWidgetItem(entry.filename)
+            time_item = QTableWidgetItem(entry.sent_at.strftime("%Y-%m-%d %H:%M"))
+            chars_item = QTableWidgetItem(f"{entry.excerpt_chars:,}")
+            chars_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            self._table.setItem(idx, 0, name_item)
+            self._table.setItem(idx, 1, time_item)
+            self._table.setItem(idx, 2, chars_item)
+
+        if rows:
+            layout.addWidget(self._table, 1)
+        else:
+            self._table.hide()
+            empty_panel = QFrame(self)
+            empty_panel.setObjectName("SurfacePanel")
+            ep_layout = QVBoxLayout(empty_panel)
+            ep_layout.setContentsMargins(28, 36, 28, 36)
+            ep_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            ep_layout.setSpacing(6)
+
+            empty_icon = QLabel(empty_panel)
+            empty_icon.setFixedSize(28, 28)
+            empty_icon.setPixmap(make_check_pixmap(tokens["ok"], 26))
+            empty_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+            empty_title = QLabel("Nothing has been sent yet.", empty_panel)
+            empty_title.setStyleSheet("font-weight: 600; font-size: 16px;")
+            empty_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+            empty_body = QLabel(
+                "Only masked excerpts of uncertain, non-sensitive documents will appear here.",
+                empty_panel,
+            )
+            empty_body.setObjectName("SoftText")
+            empty_body.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            empty_body.setWordWrap(True)
+
+            ep_layout.addWidget(empty_icon, 0, Qt.AlignmentFlag.AlignCenter)
+            ep_layout.addSpacing(4)
+            ep_layout.addWidget(empty_title)
+            ep_layout.addWidget(empty_body)
+            layout.addWidget(empty_panel, 1)
+
+        btn_row = QHBoxLayout()
+        footer_note = QLabel("Sensitive files and file contents never leave this PC.", self)
+        footer_note.setObjectName("SoftText")
+        footer_note.setStyleSheet("font-size: 12px;")
+        close_btn = QPushButton("Close", self)
+        close_btn.setObjectName("SecondaryButton")
+        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        close_btn.setMinimumWidth(88)
+        close_btn.clicked.connect(self.accept)
+        btn_row.addWidget(footer_note)
+        btn_row.addStretch(1)
+        btn_row.addWidget(close_btn)
+        layout.addLayout(btn_row)
+
+
 class SettingsScreen(QWidget):
-    """Application settings screen with visual Theme cards, Privacy info, and Advanced OCR."""
+    """Application settings screen with Appearance, Privacy and cloud, Advanced OCR, and About."""
 
     theme_changed = Signal(str)
+    cloud_settings_changed = Signal(bool)
 
     def __init__(
         self,
@@ -248,7 +454,7 @@ class SettingsScreen(QWidget):
         ap_layout.addLayout(cards_row)
         layout.addWidget(appearance_panel)
 
-        # 2. Privacy & local storage card
+        # 2. Privacy and cloud card (Design.md 6.7)
         privacy_panel = QFrame(column)
         privacy_panel.setObjectName("SurfacePanel")
         pr_layout = QVBoxLayout(privacy_panel)
@@ -259,7 +465,7 @@ class SettingsScreen(QWidget):
         pr_top.setSpacing(8)
         self._shield_icon = QLabel(privacy_panel)
         self._shield_icon.setFixedSize(16, 16)
-        pr_title = QLabel("Privacy and local data", privacy_panel)
+        pr_title = QLabel("Privacy and cloud", privacy_panel)
         pr_title.setStyleSheet("font-weight: 600; font-size: 16px;")
         self._cloud_pill = QLabel("Cloud: off", privacy_panel)
         self._cloud_pill.setObjectName("StatusPillOk")
@@ -270,13 +476,97 @@ class SettingsScreen(QWidget):
         pr_layout.addLayout(pr_top)
 
         pr_desc = QLabel(
-            "Documents are read, classified, planned, and moved strictly on this PC. "
-            "No file contents or names leave your device.",
+            "Off by default. Everything runs locally on this PC unless you opt in to check "
+            "uncertain documents with Groq.",
             privacy_panel,
         )
         pr_desc.setObjectName("SoftText")
         pr_desc.setWordWrap(True)
         pr_layout.addWidget(pr_desc)
+
+        self._cloud_toggle = QCheckBox("Check uncertain documents with Groq", privacy_panel)
+        self._cloud_toggle.setAccessibleName("Check uncertain documents with Groq")
+        self._cloud_toggle.setChecked(bool(settings_service.get_settings().cloud_enabled))
+        self._cloud_toggle.toggled.connect(self._on_cloud_toggle_requested)
+        pr_layout.addWidget(self._cloud_toggle)
+
+        local_only_lbl = QLabel("Keep strictly on this PC", privacy_panel)
+        local_only_lbl.setObjectName("SectionEyebrow")
+        pr_layout.addWidget(local_only_lbl)
+
+        self._category_checks: dict[str, QCheckBox] = {}
+        configured_local = set(settings_service.get_settings().cloud_local_only_categories)
+        cat_grid = QGridLayout()
+        cat_grid.setHorizontalSpacing(18)
+        cat_grid.setVerticalSpacing(6)
+        for idx, cat_name in enumerate(DEFAULT_CLOUD_LOCAL_ONLY_CATEGORIES):
+            cb = QCheckBox(cat_name, privacy_panel)
+            cb.setChecked(cat_name in configured_local)
+            cb.toggled.connect(self._on_local_categories_changed)
+            self._category_checks[cat_name] = cb
+            cat_grid.addWidget(cb, idx // 3, idx % 3)
+        pr_layout.addLayout(cat_grid)
+
+        # API key row (strictly keyring-backed, masked, cleared after save)
+        key_form = QFormLayout()
+        key_form.setContentsMargins(0, 4, 0, 0)
+        key_form.setSpacing(10)
+
+        key_row = QHBoxLayout()
+        key_row.setSpacing(8)
+        self._api_key_edit = QLineEdit(privacy_panel)
+        self._api_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self._api_key_edit.setPlaceholderText("Enter Groq API key (stored in Credential Manager)")
+        self._api_key_edit.setAccessibleName("Groq API key")
+
+        self._save_key_btn = QPushButton("Save key", privacy_panel)
+        self._save_key_btn.setObjectName("SecondaryButton")
+        self._save_key_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._save_key_btn.clicked.connect(self._save_api_key)
+
+        self._clear_key_btn = QPushButton("Remove", privacy_panel)
+        self._clear_key_btn.setObjectName("TertiaryButton")
+        self._clear_key_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._clear_key_btn.clicked.connect(self._remove_api_key)
+
+        key_row.addWidget(self._api_key_edit, 1)
+        key_row.addWidget(self._save_key_btn)
+        key_row.addWidget(self._clear_key_btn)
+        key_form.addRow("API key", key_row)
+
+        model_row = QHBoxLayout()
+        model_row.setSpacing(8)
+        self._model_edit = QLineEdit(privacy_panel)
+        self._model_edit.setText(settings_service.get_settings().groq_model)
+        self._model_edit.setAccessibleName("Groq model identifier")
+        self._model_edit.editingFinished.connect(self._save_model)
+
+        self._test_conn_btn = QPushButton("Test connection", privacy_panel)
+        self._test_conn_btn.setObjectName("SecondaryButton")
+        self._test_conn_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._test_conn_btn.clicked.connect(self._test_connection)
+
+        self._view_audit_btn = QPushButton("View what was sent", privacy_panel)
+        self._view_audit_btn.setObjectName("TertiaryButton")
+        self._view_audit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._view_audit_btn.clicked.connect(self._open_audit_dialog)
+
+        model_row.addWidget(self._model_edit, 1)
+        model_row.addWidget(self._test_conn_btn)
+        model_row.addWidget(self._view_audit_btn)
+        key_form.addRow("Model", model_row)
+        pr_layout.addLayout(key_form)
+
+        status_row = QHBoxLayout()
+        status_row.setSpacing(10)
+        self._key_status_label = QLabel("", privacy_panel)
+        self._key_status_label.setObjectName("SoftText")
+        self._conn_status_label = QLabel("", privacy_panel)
+        self._conn_status_label.setObjectName("SoftText")
+        self._conn_status_label.setWordWrap(True)
+        status_row.addWidget(self._key_status_label)
+        status_row.addWidget(self._conn_status_label, 1)
+        pr_layout.addLayout(status_row)
 
         data_row = QHBoxLayout()
         data_row.setSpacing(10)
@@ -387,7 +677,7 @@ class SettingsScreen(QWidget):
 
         ab_desc = QLabel(
             "Local-first Windows desktop document organizer. "
-            "Cloud AI checking (Groq) is planned, off, and not available in this version.",
+            "Cloud checking with Groq is off by default and strictly opt-in.",
             about_panel,
         )
         ab_desc.setObjectName("SoftText")
@@ -426,10 +716,83 @@ class SettingsScreen(QWidget):
         self._advanced_toggle.setText("▾ Advanced" if expanded else "▸ Advanced")
         self._ocr_panel.setVisible(expanded)
 
+    def _confirm_cloud_consent(self) -> bool:
+        """Open the consent dialog and return True only if the user accepts."""
+        dlg = _ConsentDialog(self)
+        return dlg.exec() == int(QDialog.DialogCode.Accepted)
+
+    def _on_cloud_toggle_requested(self, checked: bool) -> None:
+        if checked:
+            if not self._confirm_cloud_consent():
+                self._cloud_toggle.blockSignals(True)
+                self._cloud_toggle.setChecked(False)
+                self._cloud_toggle.blockSignals(False)
+                return
+            self._settings_service.set_cloud_enabled(True, record_consent=True)
+        else:
+            self._settings_service.set_cloud_enabled(False)
+        self.refresh_ocr_status()
+        self.cloud_settings_changed.emit(bool(self._settings_service.get_settings().cloud_enabled))
+
+    def _on_local_categories_changed(self) -> None:
+        selected = [
+            name for name, cb in self._category_checks.items() if cb.isChecked()
+        ]
+        self._settings_service.set_cloud_local_only_categories(selected)
+
+    def _save_api_key(self) -> None:
+        raw_key = self._api_key_edit.text().strip()
+        self._api_key_edit.clear()
+        if not raw_key:
+            self._conn_status_label.setText("Enter a Groq API key before saving.")
+            return
+        try:
+            self._settings_service.save_groq_api_key(raw_key)
+        except Exception as exc:
+            self._conn_status_label.setText(f"Could not save key: {exc}")
+            return
+        self._conn_status_label.setText("API key saved securely in Windows Credential Manager.")
+        self.refresh_ocr_status()
+
+    def _remove_api_key(self) -> None:
+        self._api_key_edit.clear()
+        self._settings_service.clear_groq_api_key()
+        self._conn_status_label.setText("API key removed from Credential Manager.")
+        self.refresh_ocr_status()
+
+    def _save_model(self) -> None:
+        model_id = self._model_edit.text().strip()
+        if not model_id:
+            self._model_edit.setText(self._settings_service.get_settings().groq_model)
+            return
+        self._settings_service.set_groq_model(model_id)
+
+    def _test_connection(self) -> None:
+        self._save_model()
+        ok, message = self._settings_service.test_groq_connection()
+        self._conn_status_label.setText(message if ok else message)
+
+    def _open_audit_dialog(self) -> None:
+        dlg = _CloudAuditDialog(self._settings_service, self)
+        dlg.exec()
+
     def refresh_ocr_status(self) -> None:
-        """Reload OCR detection status and cloud indicator via SettingsService."""
+        """Reload OCR detection status, keyring state, and cloud indicator via SettingsService."""
         settings = self._settings_service.get_settings()
-        self._cloud_pill.setText("Cloud: on" if settings.cloud_enabled else "Cloud: off")
+        self._cloud_pill.setText(
+            "Cloud: on, sensitive files excluded" if settings.cloud_enabled else "Cloud: off"
+        )
+        self._cloud_toggle.blockSignals(True)
+        self._cloud_toggle.setChecked(bool(settings.cloud_enabled))
+        self._cloud_toggle.blockSignals(False)
+        self._key_status_label.setText(
+            "Key saved" if self._settings_service.has_groq_api_key() else "Key not set"
+        )
+        self._key_status_label.setObjectName(
+            "StatusPillOk" if self._settings_service.has_groq_api_key() else "StatusPillMuted"
+        )
+        self._key_status_label.style().unpolish(self._key_status_label)
+        self._key_status_label.style().polish(self._key_status_label)
         status = self._settings_service.get_ocr_status()
         self._tesseract_path_edit.setText(settings.tesseract_path or status.path or "")
 

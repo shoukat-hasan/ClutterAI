@@ -48,9 +48,12 @@ def build_app_context(
     settings_path: Path | None = None,
 ) -> AppContext:
     """Construct and wire all application dependencies."""
-    settings_service = SettingsService(settings_path or get_settings_path())
     engine = build_engine(db_path or get_db_path())
     session_factory = build_session_factory(engine)
+    settings_service = SettingsService(
+        settings_path or get_settings_path(),
+        session_factory=session_factory,
+    )
     job_runner = JobRunner()
     scan_service = ScanService(session_factory=session_factory, job_runner=job_runner)
     extraction_service = ExtractionService(
@@ -62,6 +65,7 @@ def build_app_context(
         session_factory=session_factory,
         job_runner=job_runner,
         extraction_service=extraction_service,
+        settings_service=settings_service,
     )
     plan_service = PlanService(
         session_factory=session_factory,

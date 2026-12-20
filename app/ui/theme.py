@@ -233,6 +233,39 @@ def build_qss(tokens: dict[str, str], fonts: FontRegistry) -> str:
         background-color: {t["bg"]};
         color: {t["ink"]};
     }}
+    QDialog, QMessageBox {{
+        background-color: {t["bg"]};
+        color: {t["ink"]};
+    }}
+    QDialog QLabel, QMessageBox QLabel {{
+        color: {t["ink"]};
+    }}
+    QDialog QScrollArea, QDialog QWidget#DialogBody {{
+        background-color: transparent;
+    }}
+    QCheckBox {{
+        color: {t["ink"]};
+        spacing: 8px;
+        font-size: 14px;
+    }}
+    QCheckBox::indicator {{
+        width: 17px;
+        height: 17px;
+        border-radius: 4px;
+        border: 1.5px solid {t["line"]};
+        background-color: {t["surface-raised"]};
+    }}
+    QCheckBox::indicator:hover {{
+        border-color: {t["primary"]};
+    }}
+    QCheckBox::indicator:checked {{
+        background-color: {t["primary"]};
+        border-color: {t["primary"]};
+    }}
+    QCheckBox::indicator:disabled {{
+        background-color: {t["bg"]};
+        border-color: {t["line"]};
+    }}
     QWidget#TitleBar {{
         background-color: {t["surface"]};
         border-bottom: 1px solid {t["line"]};
@@ -490,14 +523,24 @@ def build_qss(tokens: dict[str, str], fonts: FontRegistry) -> str:
         color: {t["ok"]};
         font-weight: 600;
     }}
-    QTableView {{
+    QTableView, QTableWidget {{
         background-color: {t["surface"]};
+        color: {t["ink"]};
         border: 1px solid {t["line"]};
         border-radius: 10px;
         gridline-color: {t["line"]};
         selection-background-color: {t["primary-soft"]};
         selection-color: {t["ink"]};
         outline: none;
+    }}
+    QTableWidget::item {{
+        color: {t["ink"]};
+        padding: 6px 10px;
+        border-bottom: 1px solid {t["line"]};
+    }}
+    QTableCornerButton::section {{
+        background-color: {t["surface"]};
+        border: none;
     }}
     QTreeView {{
         background-color: {t["surface"]};

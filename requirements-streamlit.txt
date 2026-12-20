@@ -1,0 +1,4 @@
+-r requirements.txt
+
+# Web Demo UI (separate from desktop PyInstaller bundle)
+streamlit>=1.38

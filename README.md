@@ -8,14 +8,15 @@ ClutterAI is a local-first Windows desktop document organizer built with Python 
 - **Supported document types:** `.pdf`, `.docx`, `.xlsx`, `.pptx`, `.txt`, `.csv`, `.png`, `.jpg`, `.jpeg`, `.tiff`, `.bmp`, and `.webp`.
 - **Optional local OCR:** Scanned PDFs and document images can be read using Tesseract OCR (not bundled in v1.0; all other formats work without it).
 - **Safe execution:** Never overwrites and never deletes user files. Name collisions get numeric suffixes (`name (2).pdf`). All moves go through a single guarded module (`app/safety/fs_ops.py`).
-- **Software-project & system protection:** Refuses whole drives and system folders, and skips software project folders (`node_modules`, `.git`, folders containing `package.json`, `pyproject.toml`, `requirements.txt`, etc.).
+- **Optional Groq AI for uncertain files (off by default):** Opt-in BYOK checking sends only a masked excerpt (up to 2,000 characters) for uncertain, non-sensitive documents using `openai/gpt-oss-120b`. Every send is recorded in `cloud_audit` (hash and length only).
+- **Software-project & system protection:** Refuses whole drives and system folders, skips software project folders (`node_modules`, `.git`, folders containing `package.json`, `pyproject.toml`, `requirements.txt`, etc.), and shows an inline note when unsupported files (like `.xls`) are skipped.
 - **Operation journal & Undo:** Every move is journaled before and after it happens. Undo restores files in reverse order, never overwrites, recreates missing parent folders, and removes only empty folders ClutterAI created.
 - **Crash recovery:** On startup, ClutterAI checks the disk for interrupted operations (read-only) and prompts you to **Resume**, **Undo what moved**, or **Leave as is**.
 - **Themes:** Follows Windows appearance by default (`Daylight` light theme or `Night desk` dark theme), configurable in **Settings**.
 
 ## Privacy summary
 
-Everything stays on this PC. Cloud/Groq checking is **planned, off, and not available in this version** — nothing leaves your device. See [docs/Privacy.md](docs/Privacy.md) for details on what the local database and logs store.
+ClutterAI runs locally on this PC by default. Optional Groq checking is **off by default**, strictly opt-in via a consent dialog, excludes sensitive files and sensitive categories, masks emails/CNIC/IBAN/phones/long digit runs, stores your API key solely in Windows Credential Manager (`keyring`), and records only hash and character length in `cloud_audit`. See [docs/Privacy.md](docs/Privacy.md).
 
 ## Requirements
 
@@ -87,3 +88,14 @@ tests/               # unit, integration, and pytest-qt UI tests
 - [Privacy Policy](docs/Privacy.md)
 - [Release Checklist](docs/ReleaseChecklist.md)
 - [Third-Party Licenses](THIRD_PARTY_LICENSES.md)
+
+## Streamlit web demo (optional)
+
+A separate browser demo lives in `web/streamlit_app.py` (uses the same Archival Spruce & Carbon-Pine palette and pure-Python engine, zero changes to the desktop app):
+
+```powershell
+python -m pip install -r requirements-streamlit.txt
+streamlit run web/streamlit_app.py
+```
+
+On Streamlit Community Cloud, point the app entrypoint to `web/streamlit_app.py` and dependencies to `requirements-streamlit.txt`.

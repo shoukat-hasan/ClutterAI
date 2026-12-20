@@ -83,6 +83,19 @@ MAX_OCR_CONCURRENT = 2
 MAX_GROQ_CONCURRENT = 2
 GROQ_TIMEOUT_SECONDS = 20.0
 GROQ_MAX_RETRIES = 3
+# llama-3.3-70b-versatile was deprecated/shutdown on Groq (Aug 16, 2026).
+# Active production replacement per https://console.groq.com/docs/models:
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+
+# Default sensitive subcategories kept strictly local when cloud checking is enabled.
+DEFAULT_CLOUD_LOCAL_ONLY_CATEGORIES: tuple[str, ...] = (
+    "Bank Statements",
+    "Identity Documents",
+    "Tax Documents",
+    "Medical Reports",
+    "Prescriptions",
+    "Lab Reports",
+)
 
 # Extraction & OCR limits (Sprint 2A)
 MAX_TEXT_CHARS = 20000
@@ -190,6 +203,11 @@ class AppSettings(BaseModel):
     theme: str = "system"  # "system", "daylight", "night_desk"
     compact_rows: bool = False
     cloud_enabled: bool = False
+    cloud_consent_at: str | None = None
+    groq_model: str = DEFAULT_GROQ_MODEL
+    cloud_local_only_categories: list[str] = Field(
+        default_factory=lambda: list(DEFAULT_CLOUD_LOCAL_ONLY_CATEGORIES)
+    )
     local_only_categories: list[str] = Field(
         default_factory=lambda: list(DEFAULT_LOCAL_ONLY_CATEGORIES)
     )

@@ -1,7 +1,9 @@
-ClutterAI runs completely on this PC.
+ClutterAI runs locally on this PC by default.
 
-- Your documents are scanned, read, planned, and moved locally.
-- Nothing is uploaded to any cloud service in v1.0.
+- Your documents are scanned, read, planned, and moved on your device.
+- Optional Groq checking for uncertain documents is OFF by default and requires
+  your explicit opt-in consent and API key (stored in Windows Credential Manager).
+- Sensitive files and sensitive categories never leave your PC.
 - The local history database, logs, and settings are stored in:
   %LOCALAPPDATA%\ClutterAI
 

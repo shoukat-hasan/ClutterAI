@@ -51,6 +51,13 @@ hiddenimports: list[str] = [
     "loguru",
     "pydantic",
     "pydantic_settings",
+    "httpx",
+    # Optional Groq AI backend (off by default, opt-in)
+    "app.ai.schemas",
+    "app.ai.prompts",
+    "app.ai.response_validator",
+    "app.ai.cloud_gate",
+    "app.ai.groq_client",
     # Lazy-loaded extractors & OCR
     "app.extractors.pdf_extractor",
     "app.extractors.docx_extractor",

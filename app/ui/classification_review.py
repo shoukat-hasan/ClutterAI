@@ -464,9 +464,13 @@ class ClassificationReviewScreen(QWidget):
             f"Looks like: {cat_label} > {sub_label} > {item.document_type}"
         )
         self._because_label.setText(f"Because: {item.reason}")
-        self._source_label.setText(
-            "Set by you" if item.source == "manual" else "Matched on this PC"
-        )
+        if item.source == "manual":
+            source_text = "Set by you"
+        elif item.source == "ai":
+            source_text = "Checked with Groq"
+        else:
+            source_text = "Matched on this PC"
+        self._source_label.setText(source_text)
         self._accept_btn.setText("Accepted" if item.is_reviewed else "Accept")
         self._load_preview(item.file_id)
 

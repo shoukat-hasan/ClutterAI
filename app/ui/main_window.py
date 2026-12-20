@@ -239,6 +239,7 @@ class MainWindow(QMainWindow):
         self._scan_results.extraction_stopped.connect(self._on_extraction_stopped)
         self._review_screen.build_plan_requested.connect(self._build_and_open_plan)
         self._settings_screen.theme_changed.connect(self._on_theme_changed)
+        self._settings_screen.cloud_settings_changed.connect(self._on_cloud_settings_changed)
         self._plan_preview.plan_cancelled.connect(self._on_plan_cancelled)
         self._plan_preview.apply_requested.connect(self._start_execution)
         self._execution_screen.stop_requested.connect(self._cancel_active_write)
@@ -679,6 +680,13 @@ class MainWindow(QMainWindow):
             cloud_enabled=self._context.settings.cloud_enabled,
         )
 
+    def _on_cloud_settings_changed(self, cloud_enabled: bool) -> None:
+        self._mode_strip.set_state(
+            self._mode_strip.mode,
+            self._mode_strip.status_text,
+            cloud_enabled=cloud_enabled,
+        )
+
     def _on_extraction_completed(self, summary: AnalysisSummaryDTO) -> None:
         self._title_progress.hide()
         self._analyzed_session_id = summary.session_id
@@ -688,7 +696,7 @@ class MainWindow(QMainWindow):
         self._stage_bar.set_stage_enabled("apply", False)
         self._mode_strip.set_state(
             "read_only",
-            "Read-only. No files have been changed.",
+            summary.cloud_notice or "Read-only. No files have been changed.",
             cloud_enabled=self._context.settings.cloud_enabled,
             file_count=summary.total_files,
         )

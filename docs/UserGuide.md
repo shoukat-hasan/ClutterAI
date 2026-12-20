@@ -2,7 +2,7 @@
 
 ClutterAI organizes messy folders of documents on your Windows PC. It inspects your files first, lets you review every decision, and moves files only after you hold the **Seal** to approve.
 
-Cloud/Groq checking is **planned, off, and not available in this version**. Everything happens locally on this PC.
+Optional Groq checking for uncertain documents is **off by default** and strictly opt-in via **Settings → Privacy and cloud**. With cloud off, everything happens 100% offline on this PC.
 
 ---
 
@@ -12,10 +12,10 @@ Cloud/Groq checking is **planned, off, and not available in this version**. Ever
 On the home screen, drag and drop a specific folder (such as `Downloads` or `Documents\Taxes`) or click **Browse…**. ClutterAI will refuse whole drives (like `C:\`) and system folders (like `C:\Windows` or `AppData`).
 
 ### 2. Scan and read documents
-ClutterAI scans supported files (`.pdf`, `.docx`, `.xlsx`, `.pptx`, `.txt`, `.csv`, `.png`, `.jpg`, `.jpeg`, `.tiff`, `.bmp`, `.webp`) without changing anything. Next, it reads document text locally in memory and classifies each file using its local rule engine.
+ClutterAI scans supported files (`.pdf`, `.docx`, `.xlsx`, `.pptx`, `.txt`, `.csv`, `.png`, `.jpg`, `.jpeg`, `.tiff`, `.bmp`, `.webp`) without changing anything. If a folder also contains unsupported files (such as legacy `.xls`), an inline note under the folder path shows the skipped count and top extensions (e.g., `"2 unsupported files skipped (.xls 2)"`). Next, it reads document text locally in memory and classifies each file using its local rule engine (and optional Groq checking if you opted in for uncertain non-sensitive files).
 
 ### 3. Review classifications
-On the **Review** screen you can filter by confidence band (`All`, `Confident`, `Worth a look`, `Needs review`, `Couldn't read`), accept items individually or in bulk (**Accept all confident**), or change any file's category and subcategory manually. Sensitive documents (CNIC, IBAN, account numbers, passport patterns) are marked **Stays on PC**.
+On the **Review** screen you can filter by confidence band (`All`, `Confident`, `Worth a look`, `Needs review`, `Couldn't read`), accept items individually or in bulk (**Accept all confident**), or change any file's category and subcategory manually. The source label shows **"Matched on this PC"**, **"Checked with Groq"**, or **"Set by you"**. Sensitive documents (CNIC, IBAN, account numbers, passport patterns) are marked **Stays on PC**.
 
 ### 4. Inspect the organization plan
 Click to build a plan and open **Plan**. The before/after view shows where every file would go inside `<your-folder>\ClutterAI_Organized\`.

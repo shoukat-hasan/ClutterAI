@@ -241,3 +241,28 @@ class OperationItemRecord(Base):
         Index("ix_operation_items_operation_id", "operation_id"),
         Index("ix_operation_items_status", "status"),
     )
+
+
+class CloudAuditRecord(Base):
+    """Audit row recording what excerpt metadata (hash + length, never text) was sent to Groq."""
+
+    __tablename__ = "cloud_audit"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    file_id: Mapped[int] = mapped_column(
+        ForeignKey("files.id", ondelete="CASCADE"), nullable=False
+    )
+    sent_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow
+    )
+    model: Mapped[str] = mapped_column(String(128), nullable=False)
+    excerpt_chars: Mapped[int] = mapped_column(Integer, nullable=False)
+    excerpt_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    category_hint: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+
+    file: Mapped[FileRecord] = relationship()
+
+    __table_args__ = (
+        Index("ix_cloud_audit_file_id", "file_id"),
+        Index("ix_cloud_audit_sent_at", "sent_at"),
+    )

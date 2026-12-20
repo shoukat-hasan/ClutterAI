@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.config import CONFIDENCE_HIGH_THRESHOLD, CONFIDENCE_REVIEW_THRESHOLD
 from app.db.models import (
     ClassificationRecord,
+    CloudAuditRecord,
     FileRecord,
     OperationItemRecord,
     OperationRecord,
@@ -482,3 +483,39 @@ def list_eligible_undo_items(
         reverse=True,
     )
     return rows
+
+
+def insert_cloud_audit(
+    session: Session,
+    *,
+    file_id: int,
+    model: str,
+    excerpt_chars: int,
+    excerpt_hash: str,
+    category_hint: str,
+) -> CloudAuditRecord:
+    """Persist one cloud_audit metadata row (hash and length only, never document text)."""
+    row = CloudAuditRecord(
+        file_id=file_id,
+        sent_at=datetime.now(timezone.utc),
+        model=model,
+        excerpt_chars=int(excerpt_chars),
+        excerpt_hash=excerpt_hash,
+        category_hint=category_hint,
+    )
+    session.add(row)
+    session.flush()
+    return row
+
+
+def list_cloud_audit_with_filenames(
+    session: Session, limit: int = 200
+) -> list[tuple[CloudAuditRecord, str]]:
+    """Return newest-first `(CloudAuditRecord, filename)` tuples without any document text."""
+    stmt = (
+        select(CloudAuditRecord, FileRecord.filename)
+        .join(FileRecord, CloudAuditRecord.file_id == FileRecord.id)
+        .order_by(desc(CloudAuditRecord.id))
+        .limit(limit)
+    )
+    return [(audit, fname) for audit, fname in session.execute(stmt).all()]

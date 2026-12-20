@@ -1,11 +1,15 @@
-"""Pydantic schemas for structured Groq classification responses."""
+"""Strict Pydantic v2 schemas for structured Groq classification responses."""
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class AiClassificationResponse(BaseModel):
+    """Strict schema rejecting unknown fields and out-of-range confidence values."""
+
+    model_config = ConfigDict(extra="forbid")
+
     category: str
     subcategory: str
     document_type: str

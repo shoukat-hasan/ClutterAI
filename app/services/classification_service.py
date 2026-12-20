@@ -12,9 +12,11 @@ from typing import Callable
 from loguru import logger
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.ai.cloud_gate import CloudPolicy
 from app.config import (
     CONFIDENCE_HIGH_THRESHOLD,
     CONFIDENCE_REVIEW_THRESHOLD,
+    DEFAULT_GROQ_MODEL,
     MAX_EXTRACTION_WORKERS,
 )
 from app.core.classifier import DocumentClassifier
@@ -30,6 +32,7 @@ from app.services.extraction_service import (
     compute_excerpt_hash,
     map_extraction_status,
 )
+from app.services.settings_service import SettingsService
 
 
 class ClassificationError(Exception):
@@ -47,6 +50,8 @@ class AnalysisSummaryDTO:
     by_error_code: dict[str, int]
     duration_seconds: float
     status: str  # "completed" | "cancelled"
+    cloud_unreachable: bool = False
+    cloud_notice: str | None = None
 
 
 @dataclass(frozen=True)
@@ -105,20 +110,32 @@ class ClassificationService:
         job_runner: JobRunner,
         extraction_service: ExtractionService,
         classifier: DocumentClassifier | None = None,
+        settings_service: SettingsService | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._job_runner = job_runner
         self._extraction_service = extraction_service
         self._classifier = classifier or DocumentClassifier()
+        self._settings_service = settings_service
+
+    def _current_cloud_config(self) -> tuple[CloudPolicy | None, str]:
+        if self._settings_service is None:
+            return None, DEFAULT_GROQ_MODEL
+        return (
+            self._settings_service.build_cloud_policy(),
+            self._settings_service.get_settings().groq_model,
+        )
 
     def _analyze_and_persist_one(
         self,
         file_meta: ScannedFile,
         file_id: int,
         cancel_token: CancelToken | None,
-    ) -> tuple[str, str | None]:
+        policy: CloudPolicy | None,
+        groq_model: str,
+    ) -> tuple[str, str | None, bool]:
         if cancel_token is not None and cancel_token.cancelled:
-            return "pending", None
+            return "pending", None, False
 
         result, extract_ms = self._extraction_service.extract_one(
             file_meta.path,
@@ -130,7 +147,12 @@ class ClassificationService:
         excerpt_hash = compute_excerpt_hash(result.text) if result.success else None
 
         t_cls = time.perf_counter()
-        classification = self._classifier.classify(file_meta, result)
+        classification, audit_event, cloud_unreachable = self._classifier.classify_with_audit(
+            file_meta,
+            result,
+            policy=policy,
+            groq_model=groq_model,
+        )
         cls_ms = (time.perf_counter() - t_cls) * 1000.0
         # Discard extracted text immediately after in-memory classification
         result.text = ""
@@ -145,16 +167,26 @@ class ClassificationService:
                 used_ocr=result.used_ocr,
                 text_excerpt_hash=excerpt_hash,
             )
+            if audit_event is not None:
+                repositories.insert_cloud_audit(
+                    thread_db,
+                    file_id=file_id,
+                    model=audit_event.model,
+                    excerpt_chars=audit_event.excerpt_chars,
+                    excerpt_hash=audit_event.excerpt_hash,
+                    category_hint=audit_event.category_hint,
+                )
             if not repositories.has_manual_current_classification(thread_db, file_id):
                 repositories.insert_classification(thread_db, file_id, classification)
             thread_db.commit()
 
         logger.debug(
-            "Analyzed file={} file_id={} status={} category={}/{} conf={:.2f} "
+            "Analyzed file={} file_id={} status={} source={} category={}/{} conf={:.2f} "
             "extract_ms={:.1f} ocr={} classify_ms={:.1f}",
             file_meta.filename,
             file_id,
             status,
+            classification.source,
             classification.category,
             classification.subcategory,
             classification.confidence,
@@ -162,7 +194,7 @@ class ClassificationService:
             result.used_ocr,
             cls_ms,
         )
-        return status, error_code
+        return status, error_code, cloud_unreachable
 
     def run_analysis_sync(
         self,
@@ -196,12 +228,14 @@ class ClassificationService:
             ]
 
         total = len(items)
+        policy, groq_model = self._current_cloud_config()
+        any_cloud_unreachable = False
         logger.info("Analysis started for session_id={} ({} files)", session_id, total)
 
         if total > 0:
             done = 0
             with ThreadPoolExecutor(max_workers=MAX_EXTRACTION_WORKERS) as pool:
-                future_to_name: dict[Future[tuple[str, str | None]], str] = {}
+                future_to_name: dict[Future[tuple[str, str | None, bool]], str] = {}
                 for file_id, scanned_file in items:
                     if cancel_token is not None and cancel_token.cancelled:
                         break
@@ -210,13 +244,17 @@ class ClassificationService:
                         scanned_file,
                         file_id,
                         cancel_token,
+                        policy,
+                        groq_model,
                     )
                     future_to_name[fut] = scanned_file.filename
 
                 for fut in as_completed(future_to_name):
                     filename = future_to_name[fut]
                     try:
-                        fut.result()
+                        _st, _err, cloud_unreach = fut.result()
+                        if cloud_unreach:
+                            any_cloud_unreachable = True
                     except Exception as exc:
                         logger.debug("Worker exception for {}: {}", filename, exc)
                     done += 1
@@ -254,6 +292,12 @@ class ClassificationService:
             by_error_code=dict(error_counts),
             duration_seconds=elapsed_s,
             status=final_status,
+            cloud_unreachable=any_cloud_unreachable,
+            cloud_notice=(
+                "Can't reach Groq. Continuing on this PC only."
+                if any_cloud_unreachable
+                else None
+            ),
         )
 
     def analyze_session(self, session_id: int) -> tuple[JobSignals, CancelToken]:

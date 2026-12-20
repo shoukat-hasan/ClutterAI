@@ -63,12 +63,12 @@ def test_ui_does_not_import_forbidden_layers() -> None:
 
 def test_core_and_extractors_do_not_import_pyside6() -> None:
     violations: list[str] = []
-    for folder in (APP_DIR / "core", APP_DIR / "extractors"):
+    for folder in (APP_DIR / "core", APP_DIR / "extractors", APP_DIR / "ai"):
         for py_file in folder.rglob("*.py"):
             for mod in _iter_imports(py_file):
                 if mod == "PySide6" or mod.startswith("PySide6."):
                     violations.append(f"{py_file.relative_to(PROJECT_ROOT)} imports {mod}")
-    assert not violations, f"Core/extractors must not import PySide6: {violations}"
+    assert not violations, f"Core/extractors/ai must not import PySide6: {violations}"
 
 
 def test_no_destructive_file_ops_outside_fs_ops() -> None:
