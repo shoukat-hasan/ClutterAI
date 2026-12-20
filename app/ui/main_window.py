@@ -35,6 +35,8 @@ from app.ui.organization_preview import OrganizationPreviewScreen
 from app.ui.scan_results import ScanResultsScreen
 from app.ui.settings import SettingsScreen
 from app.ui.stage_bar import StageBar
+from app.ui.theme import get_active_tokens
+from app.ui.widgets.icons import make_brand_mark, make_window_glyph_icon
 
 _RESIZE_MARGIN = 6
 _WM_NCHITTEST = 0x0084
@@ -170,6 +172,12 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(24, 0, 12, 0)
         layout.setSpacing(12)
 
+        from PySide6.QtCore import QSize
+
+        self._brand_icon = QLabel(bar)
+        self._brand_icon.setFixedSize(22, 22)
+        layout.addWidget(self._brand_icon)
+
         wordmark = QLabel("ClutterAI", bar)
         wordmark.setObjectName("Wordmark")
         layout.addWidget(wordmark)
@@ -177,28 +185,45 @@ class MainWindow(QMainWindow):
         self._stage_bar = StageBar(bar)
         layout.addWidget(self._stage_bar, 1)
 
-        min_btn = QPushButton("—", bar)
-        min_btn.setObjectName("WindowControl")
-        min_btn.setAccessibleName("Minimize window")
-        min_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        min_btn.clicked.connect(self.showMinimized)
+        self._min_btn = QPushButton("", bar)
+        self._min_btn.setObjectName("WindowControl")
+        self._min_btn.setAccessibleName("Minimize window")
+        self._min_btn.setIconSize(QSize(12, 12))
+        self._min_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self._min_btn.clicked.connect(self.showMinimized)
 
-        self._max_btn = QPushButton("□", bar)
+        self._max_btn = QPushButton("", bar)
         self._max_btn.setObjectName("WindowControl")
         self._max_btn.setAccessibleName("Maximize or restore window")
+        self._max_btn.setIconSize(QSize(12, 12))
         self._max_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self._max_btn.clicked.connect(self._toggle_maximize)
 
-        close_btn = QPushButton("✕", bar)
-        close_btn.setObjectName("WindowCloseControl")
-        close_btn.setAccessibleName("Close window")
-        close_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        close_btn.clicked.connect(self.close)
+        self._close_btn = QPushButton("", bar)
+        self._close_btn.setObjectName("WindowCloseControl")
+        self._close_btn.setAccessibleName("Close window")
+        self._close_btn.setIconSize(QSize(12, 12))
+        self._close_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self._close_btn.clicked.connect(self.close)
 
-        layout.addWidget(min_btn)
+        layout.addWidget(self._min_btn)
         layout.addWidget(self._max_btn)
-        layout.addWidget(close_btn)
+        layout.addWidget(self._close_btn)
+        self._refresh_titlebar_icons()
         return bar
+
+    def _refresh_titlebar_icons(self) -> None:
+        tokens = get_active_tokens()
+        self._brand_icon.setPixmap(
+            make_brand_mark(tokens["primary"], tokens["ink"], tokens["marker"], 22)
+        )
+        self._min_btn.setIcon(make_window_glyph_icon("minimize", tokens["ink-soft"], 12))
+        self._max_btn.setIcon(
+            make_window_glyph_icon(
+                "restore" if self.isMaximized() else "maximize", tokens["ink-soft"], 12
+            )
+        )
+        self._close_btn.setIcon(make_window_glyph_icon("close", tokens["ink-soft"], 12))
 
     def _wire_signals(self) -> None:
         self._stage_bar.stage_selected.connect(self._on_stage_selected)
@@ -213,18 +238,22 @@ class MainWindow(QMainWindow):
         self._scan_results.extraction_completed.connect(self._on_extraction_completed)
         self._scan_results.extraction_stopped.connect(self._on_extraction_stopped)
         self._review_screen.build_plan_requested.connect(self._build_and_open_plan)
+        self._settings_screen.theme_changed.connect(self._on_theme_changed)
         self._plan_preview.plan_cancelled.connect(self._on_plan_cancelled)
         self._plan_preview.apply_requested.connect(self._start_execution)
         self._execution_screen.stop_requested.connect(self._cancel_active_write)
         self._execution_screen.done_clicked.connect(self._show_dashboard)
         self._execution_screen.undo_all_requested.connect(self._start_undo_operation)
+        self._execution_screen.view_history_requested.connect(
+            lambda: self._open_utility("history")
+        )
         self._mode_strip.undo_requested.connect(self._on_mode_strip_undo)
         self._history_screen.undo_operation_requested.connect(self._start_undo_operation)
         self._history_screen.undo_items_requested.connect(self._start_undo_items)
 
     def _sync_maximize_glyph(self) -> None:
         """Keep the maximize/restore button glyph synchronized with window state."""
-        self._max_btn.setText("❐" if self.isMaximized() else "□")
+        self._refresh_titlebar_icons()
 
     def _toggle_maximize(self) -> None:
         """Toggle between maximized and normal window geometry."""
@@ -233,6 +262,11 @@ class MainWindow(QMainWindow):
         else:
             self.showMaximized()
         self._sync_maximize_glyph()
+
+    def _on_theme_changed(self) -> None:
+        self._refresh_titlebar_icons()
+        self._dashboard.refresh_sessions()
+        self.update()
 
     def _on_stage_selected(self, stage: str) -> None:
         if self._context.execution_service.is_write_running:

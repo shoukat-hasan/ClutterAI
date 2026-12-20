@@ -72,60 +72,60 @@ def _compute_disabled_stage_ink(ink_soft: str, bg: str) -> str:
 
 
 DAYLIGHT_TOKENS: dict[str, str] = {
-    "bg": "#E9E8F2",
-    "surface": "#F6F5FB",
+    "bg": "#EAEAE4",
+    "surface": "#F4F4EF",
     "surface-raised": "#FFFFFF",
-    "ink": "#15133A",
-    "ink-soft": "#5A5877",
-    "line": "#D2D0E3",
-    "primary": "#3A33F2",
+    "ink": "#161B1A",
+    "ink-soft": "#525C58",
+    "line": "#D1D5CE",
+    "primary": "#0F6B5E",
     "on-primary": "#FFFFFF",
-    "primary-soft": "#DCDAFD",
+    "primary-soft": "#D4E7E2",
     "marker": "#E6F23C",
-    "ok": "#17936F",
-    "danger": "#D1306A",
+    "ok": "#197B55",
+    "danger": "#B8324A",
 }
 DAYLIGHT_TOKENS["disabled-ink"] = _compute_disabled_stage_ink(
     DAYLIGHT_TOKENS["ink-soft"], DAYLIGHT_TOKENS["bg"]
 )
 
 NIGHT_DESK_TOKENS: dict[str, str] = {
-    "bg": "#0E0D26",
-    "surface": "#171635",
-    "surface-raised": "#211F45",
-    "ink": "#EEEBFF",
-    "ink-soft": "#A19FC4",
-    "line": "#2C2A55",
-    "primary": "#8B85FF",
-    "on-primary": "#0E0D26",
-    "primary-soft": "#2A2766",
+    "bg": "#0E1312",
+    "surface": "#161D1B",
+    "surface-raised": "#1F2826",
+    "ink": "#ECF2EE",
+    "ink-soft": "#98A8A2",
+    "line": "#2A3633",
+    "primary": "#3EC4AC",
+    "on-primary": "#0E1312",
+    "primary-soft": "#1A3B35",
     "marker": "#E6F23C",
-    "ok": "#3DCFA3",
-    "danger": "#FF6B9E",
+    "ok": "#49D193",
+    "danger": "#F06A82",
 }
 NIGHT_DESK_TOKENS["disabled-ink"] = _compute_disabled_stage_ink(
     NIGHT_DESK_TOKENS["ink-soft"], NIGHT_DESK_TOKENS["bg"]
 )
 
 CATEGORY_TAB_COLORS: dict[str, str] = {
-    "Finance": "#0E8F8A",
+    "Finance": "#0B7C78",
     "Education": "#D98A1F",
     "Personal": "#C2477F",
     "Work": "#4F7A28",
     "Legal": "#8A3FC0",
-    "Health": "#D2554B",
+    "Health": "#B83E35",
     "Travel": "#2E8FD0",
     "Business": "#3E5C76",
     "Other": "#8A89A6",
     "Needs_Review": "#E6F23C",
 }
 
-_TAB_DARK_TEXT = "#0E0D26"
+_TAB_DARK_TEXT = "#161B1A"
 _TAB_LIGHT_TEXT = "#FFFFFF"
 
 
 def compute_tab_label_color(bg_hex: str) -> str:
-    """Choose dark (#0E0D26) or light (#FFFFFF) label color maximizing WCAG contrast (>= 4.5)."""
+    """Choose dark (#161B1A) or light (#FFFFFF) label color maximizing WCAG contrast (>= 4.5)."""
     dark_ratio = contrast_ratio(_TAB_DARK_TEXT, bg_hex)
     light_ratio = contrast_ratio(_TAB_LIGHT_TEXT, bg_hex)
     return _TAB_DARK_TEXT if dark_ratio >= light_ratio else _TAB_LIGHT_TEXT
@@ -209,6 +209,14 @@ def resolve_theme_name(theme_setting: str) -> ThemeName:
 def get_tokens(theme_name: ThemeName) -> dict[str, str]:
     """Return the token dictionary for the given resolved theme."""
     return NIGHT_DESK_TOKENS if theme_name == "night_desk" else DAYLIGHT_TOKENS
+
+
+_ACTIVE_THEME_NAME: ThemeName = "daylight"
+
+
+def get_active_tokens() -> dict[str, str]:
+    """Return tokens for the most recently applied theme (defaults to Daylight)."""
+    return get_tokens(_ACTIVE_THEME_NAME)
 
 
 def build_qss(tokens: dict[str, str], fonts: FontRegistry) -> str:
@@ -306,9 +314,9 @@ def build_qss(tokens: dict[str, str], fonts: FontRegistry) -> str:
         background-color: {t["primary"]};
         color: {t["on-primary"]};
         border: none;
-        border-radius: 4px;
-        padding: 8px 16px;
-        font-weight: 500;
+        border-radius: 8px;
+        padding: 9px 18px;
+        font-weight: 600;
     }}
     QPushButton#PrimaryButton:hover {{
         background-color: {t["ink"]};
@@ -319,15 +327,16 @@ def build_qss(tokens: dict[str, str], fonts: FontRegistry) -> str:
         color: {t["ink-soft"]};
     }}
     QPushButton#SecondaryButton {{
-        background-color: transparent;
+        background-color: {t["surface-raised"]};
         color: {t["ink"]};
-        border: 1px solid {t["ink"]};
-        border-radius: 4px;
+        border: 1px solid {t["line"]};
+        border-radius: 8px;
         padding: 7px 14px;
         font-weight: 500;
     }}
     QPushButton#SecondaryButton:hover {{
         background-color: {t["primary-soft"]};
+        border-color: {t["primary"]};
     }}
     QPushButton#TertiaryButton {{
         background-color: transparent;
@@ -340,15 +349,125 @@ def build_qss(tokens: dict[str, str], fonts: FontRegistry) -> str:
     QPushButton#TertiaryButton:hover {{
         text-decoration: underline;
     }}
+    QPushButton#RecentFolderRow {{
+        background-color: {t["surface-raised"]};
+        color: {t["ink"]};
+        border: 1px solid {t["line"]};
+        border-radius: 10px;
+        padding: 9px 12px;
+        font-weight: 500;
+        text-align: left;
+    }}
+    QPushButton#RecentFolderRow:hover {{
+        background-color: {t["primary-soft"]};
+        border-color: {t["primary"]};
+    }}
+    QPushButton#AdvancedToggle {{
+        background-color: transparent;
+        color: {t["ink-soft"]};
+        border: none;
+        padding: 6px 2px;
+        font-weight: 600;
+        font-size: 13px;
+        text-align: left;
+    }}
+    QPushButton#AdvancedToggle:hover {{
+        color: {t["ink"]};
+    }}
     QFrame#SurfacePanel {{
         background-color: {t["surface"]};
         border: 1px solid {t["line"]};
-        border-radius: 10px;
+        border-top: 1px solid {t["surface-raised"]};
+        border-radius: 14px;
+    }}
+    QFrame#ElevatedCard {{
+        background-color: {t["surface-raised"]};
+        border: 1px solid {t["line"]};
+        border-radius: 12px;
+    }}
+    QFrame#TrustPill, QLabel#FactPill {{
+        background-color: {t["surface"]};
+        color: {t["ink"]};
+        border: 1px solid {t["line"]};
+        border-radius: 14px;
+        padding: 4px 12px;
+        font-size: 12px;
+        font-weight: 500;
+    }}
+    QLabel#FactPillOk {{
+        background-color: {t["surface-raised"]};
+        color: {t["ok"]};
+        border: 1px solid {t["ok"]};
+        border-radius: 14px;
+        padding: 4px 12px;
+        font-size: 12px;
+        font-weight: 600;
+    }}
+    QLabel#StatusPill {{
+        background-color: {t["primary-soft"]};
+        color: {t["ink"]};
+        border-radius: 11px;
+        padding: 3px 10px;
+        font-size: 12px;
+        font-weight: 600;
+    }}
+    QLabel#StatusPillOk {{
+        background-color: {t["surface"]};
+        color: {t["ok"]};
+        border: 1px solid {t["ok"]};
+        border-radius: 11px;
+        padding: 2px 10px;
+        font-size: 12px;
+        font-weight: 600;
+    }}
+    QLabel#StatusPillMuted {{
+        background-color: {t["bg"]};
+        color: {t["ink-soft"]};
+        border: 1px solid {t["line"]};
+        border-radius: 11px;
+        padding: 2px 10px;
+        font-size: 12px;
+        font-weight: 500;
+    }}
+    QLabel#SectionEyebrow {{
+        color: {t["ink-soft"]};
+        font-size: 12px;
+        font-weight: 600;
+    }}
+    QFrame#ThemeCard {{
+        background-color: {t["surface-raised"]};
+        border: 1.5px solid {t["line"]};
+        border-radius: 12px;
+    }}
+    QFrame#ThemeCard[selected="true"] {{
+        background-color: {t["primary-soft"]};
+        border: 2px solid {t["primary"]};
+    }}
+    QLabel#PathPill {{
+        background-color: {t["surface"]};
+        color: {t["ink-soft"]};
+        border: 1px solid {t["line"]};
+        border-radius: 14px;
+        padding: 5px 14px;
+        font-family: "{fonts.mono}";
+        font-size: 12px;
+    }}
+    QLabel#ExtChip {{
+        background-color: {t["surface"]};
+        color: {t["ink"]};
+        border: 1px solid {t["line"]};
+        border-radius: 13px;
+        padding: 4px 12px;
+        font-size: 12px;
+        font-weight: 600;
     }}
     QFrame#DropZone {{
         background-color: {t["surface"]};
-        border: 1.5px dashed {t["ink"]};
-        border-radius: 10px;
+        border: 1.5px dashed {t["line"]};
+        border-radius: 16px;
+    }}
+    QFrame#DropZone:hover {{
+        border-color: {t["primary"]};
     }}
     QFrame#DropZone[dragActive="true"] {{
         background-color: {t["primary-soft"]};
@@ -362,7 +481,7 @@ def build_qss(tokens: dict[str, str], fonts: FontRegistry) -> str:
         background-color: {t["marker"]};
     }}
     QWidget#ModeStrip[mode="writing"] QLabel {{
-        color: #15133A;
+        color: #161B1A;
     }}
     QWidget#ModeStrip[mode="done"] {{
         background-color: {t["surface"]};
@@ -379,6 +498,26 @@ def build_qss(tokens: dict[str, str], fonts: FontRegistry) -> str:
         selection-background-color: {t["primary-soft"]};
         selection-color: {t["ink"]};
         outline: none;
+    }}
+    QTreeView {{
+        background-color: {t["surface"]};
+        color: {t["ink"]};
+        border: none;
+        selection-background-color: {t["primary-soft"]};
+        selection-color: {t["ink"]};
+        outline: none;
+    }}
+    QTreeView::item {{
+        color: {t["ink"]};
+        border-radius: 4px;
+    }}
+    QTreeView::item:selected,
+    QTreeView::item:selected:!active {{
+        background-color: {t["primary-soft"]};
+        color: {t["ink"]};
+    }}
+    QTreeView::item:hover:!selected {{
+        background-color: {t["bg"]};
     }}
     QHeaderView::section {{
         background-color: {t["surface"]};
@@ -469,7 +608,9 @@ def apply_theme(
     fonts: FontRegistry | None = None,
 ) -> ThemeName:
     """Resolve theme, apply custom focus style + QSS + base font to QApplication."""
+    global _ACTIVE_THEME_NAME
     resolved = resolve_theme_name(theme_setting)
+    _ACTIVE_THEME_NAME = resolved
     tokens = get_tokens(resolved)
     resolved_fonts = fonts if fonts is not None else load_bundled_fonts()
 

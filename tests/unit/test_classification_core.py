@@ -96,8 +96,8 @@ _RULE_TEST_CASES: list[tuple[str, str, str, str]] = [
     ("Master of Science conferred the degree university graduation", "ms_degree.pdf", "Education", "confident"),
     ("Assignment submission course code CS-401 roll number 22L-1234 instructor", "cs_assignment.docx", "Education", "worth_a_look"),
     ("Lecture notes syllabus learning objectives chapter summary", "week1_notes.pdf", "Education", "worth_a_look"),
-    # Work (5)
-    ("Curriculum vitae work experience professional summary technical skills references available", "ali_resume.pdf", "Work", "confident"),
+    # Work / Personal CV
+    ("Curriculum vitae work experience professional summary technical skills references available", "ali_resume.pdf", "Personal", "confident"),
     ("Quarterly report executive summary key performance milestone", "q4_report.pdf", "Work", "confident"),
     ("Employment agreement offer of employment probation period monthly salary", "job_offer.pdf", "Work", "confident"),
     ("Minutes of meeting action items attendees agenda", "weekly_minutes.docx", "Work", "confident"),
@@ -136,6 +136,40 @@ def test_rule_engine_40_plus_synthetic_texts(
         assert top.score >= 0.90
     else:
         assert 0.70 <= top.score < 0.90
+
+
+def test_taxonomy_aligned_subcategories() -> None:
+    engine = RuleEngine()
+    cases = [
+        (
+            "Curriculum vitae work experience professional summary technical skills references available",
+            "ali_resume.pdf",
+            ("Personal", "CV"),
+        ),
+        (
+            "FBR income tax return NTN 4455667 withholding challan tax year 2026",
+            "fbr_tax_return.pdf",
+            ("Finance", "Tax_Documents"),
+        ),
+        (
+            "NADRA National Identity Card CNIC identity number date of expiry",
+            "nadra_cnic.pdf",
+            ("Personal", "Identity_Documents"),
+        ),
+        (
+            "Purchase order delivery challan PO number dispatched vendor code",
+            "po_challan.pdf",
+            ("Business", "Purchase_Documents"),
+        ),
+        (
+            "Conferred the degree Bachelor of Science university graduation diploma",
+            "bs_degree.pdf",
+            ("Education", "Certificates"),
+        ),
+    ]
+    for text, filename, expected_pair in cases:
+        top = engine.score(text, filename)[0]
+        assert (top.category, top.subcategory) == expected_pair
 
 
 def test_rule_engine_one_keyword_ambiguity_and_unknown() -> None:

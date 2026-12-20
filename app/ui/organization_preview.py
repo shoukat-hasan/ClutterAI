@@ -14,6 +14,7 @@ from PySide6.QtCore import (
     QPointF,
     QRectF,
     Qt,
+    QTimer,
     QVariantAnimation,
     Signal,
 )
@@ -43,14 +44,12 @@ from app.config import OUTPUT_DIR_NAME
 from app.domain.categories import format_category_label, iter_menu_categories
 from app.domain.enums import ItemAction, PlanStatus
 from app.services.plan_service import PlanDTO, PlanItemDTO, PlanService
-from app.ui.motion import duration_ms
+from app.ui.motion import animations_enabled, duration_ms
+from app.ui.theme import get_active_tokens
 from app.ui.widgets.index_tab import paint_index_tab
 from app.ui.widgets.seal import SealWidget
 
 _DRIFT_MIME = "application/x-clutterai-plan-item-id"
-_MARKER_HEX = "#E6F23C"
-_PRIMARY_HEX = "#3A33F2"
-_DANGER_HEX = "#D1306A"
 
 _ROLE_ITEM_ID = Qt.ItemDataRole.UserRole + 20
 _ROLE_FILE_ID = Qt.ItemDataRole.UserRole + 21
@@ -341,9 +340,11 @@ class _DriftRowDelegate(QStyledItemDelegate):
         painter.save()
         opt = QStyleOptionViewItem(option)
         self.initStyleOption(opt, index)
+        tokens = get_active_tokens()
 
-        if opt.state & QStyle.StateFlag.State_Selected:
-            painter.fillRect(opt.rect, opt.palette.highlight())
+        is_selected = bool(opt.state & QStyle.StateFlag.State_Selected)
+        if is_selected:
+            painter.fillRect(opt.rect, QColor(tokens["primary-soft"]))
 
         kind = index.data(_ROLE_NODE_KIND)
         is_nr = bool(index.data(_ROLE_IS_NEEDS_REVIEW))
@@ -351,8 +352,10 @@ class _DriftRowDelegate(QStyledItemDelegate):
         if self._is_after and is_nr:
             painter.fillRect(
                 QRectF(float(opt.rect.left()), float(opt.rect.top() + 1), 4.0, float(opt.rect.height() - 2)),
-                QColor(_MARKER_HEX),
+                QColor(tokens["marker"]),
             )
+
+        text_color = QColor(tokens["ink"])
 
         if self._is_after and kind == "folder" and index.data(_ROLE_CATEGORY):
             cat = str(index.data(_ROLE_CATEGORY))
@@ -363,11 +366,11 @@ class _DriftRowDelegate(QStyledItemDelegate):
 
             text_x = int(tab_rect.right() + 10)
             label_text = (
-                f"Needs_Review ({count:,})"
+                f"({count:,})"
                 if is_nr
                 else f"{format_category_label(sub)} ({count:,})"
             )
-            painter.setPen(opt.palette.text().color())
+            painter.setPen(text_color)
             painter.drawText(
                 QRectF(float(text_x), float(opt.rect.top()), float(opt.rect.right() - text_x), float(opt.rect.height())),
                 int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
@@ -378,7 +381,7 @@ class _DriftRowDelegate(QStyledItemDelegate):
 
         left_pad = 10 if (self._is_after and is_nr) else 6
         text_rect = opt.rect.adjusted(left_pad, 0, -6, 0)
-        painter.setPen(opt.palette.text().color())
+        painter.setPen(text_color)
         painter.drawText(
             text_rect,
             int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
@@ -387,16 +390,18 @@ class _DriftRowDelegate(QStyledItemDelegate):
 
         conflict_note = index.data(_ROLE_CONFLICT_NOTE)
         if self._is_after and conflict_note and str(conflict_note).startswith("Renamed to "):
-            pen = QPen(QColor(_DANGER_HEX), 1.5)
+            text_width = painter.fontMetrics().horizontalAdvance(opt.text)
+            pen = QPen(QColor(tokens["danger"]), 1.5)
             painter.setPen(pen)
             y = opt.rect.bottom() - 2
-            painter.drawLine(text_rect.left(), y, min(text_rect.right(), text_rect.left() + 180), y)
+            end_x = min(text_rect.right(), text_rect.left() + text_width)
+            painter.drawLine(text_rect.left(), y, end_x, y)
 
         painter.restore()
 
 
 class _DriftConnectorOverlay(QWidget):
-    """Transparent overlay drawing the single 1.5px primary Bezier connector between Now and After."""
+    """Transparent overlay drawing a glowing flowing Bezier ribbon between Now and After."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -405,11 +410,28 @@ class _DriftConnectorOverlay(QWidget):
         self._start: QPointF | None = None
         self._end: QPointF | None = None
         self._progress = 1.0
+        self._dash_offset = 0.0
+        self._flow_timer = QTimer(self)
+        self._flow_timer.setInterval(40)
+        self._flow_timer.timeout.connect(self._tick_flow)
+
+    def _tick_flow(self) -> None:
+        self._dash_offset = (self._dash_offset - 1.4) % 18.0
+        self.update()
 
     def set_points(self, start: QPointF | None, end: QPointF | None) -> None:
         self._start = start
         self._end = end
+        if start is not None and end is not None and animations_enabled():
+            if not self._flow_timer.isActive():
+                self._flow_timer.start()
+        else:
+            self._flow_timer.stop()
         self.update()
+
+    def hideEvent(self, event) -> None:
+        self._flow_timer.stop()
+        super().hideEvent(event)
 
     def set_progress(self, value: float) -> None:
         self._progress = max(0.0, min(1.0, value))
@@ -420,8 +442,7 @@ class _DriftConnectorOverlay(QWidget):
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        pen = QPen(QColor(_PRIMARY_HEX), 1.5)
-        painter.setPen(pen)
+        primary = QColor(get_active_tokens()["primary"])
 
         end_x = self._start.x() + (self._end.x() - self._start.x()) * self._progress
         end_y = self._start.y() + (self._end.y() - self._start.y()) * self._progress
@@ -434,7 +455,37 @@ class _DriftConnectorOverlay(QWidget):
             QPointF(mid_x, end_pt.y()),
             end_pt,
         )
+
+        # Soft outer glow halo
+        halo = QColor(primary)
+        halo.setAlpha(48)
+        painter.setPen(QPen(halo, 7.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(path)
+
+        # Base solid crisp ribbon
+        base = QColor(primary)
+        base.setAlpha(135)
+        painter.setPen(QPen(base, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.drawPath(path)
+
+        # Flowing luminous dash overlay
+        if animations_enabled():
+            flow_pen = QPen(primary, 2.4, Qt.PenStyle.CustomDashLine, Qt.PenCapStyle.RoundCap)
+            flow_pen.setDashPattern([6.0, 12.0])
+            flow_pen.setDashOffset(self._dash_offset)
+            painter.setPen(flow_pen)
+            painter.drawPath(path)
+
+        # Glowing anchor dots
+        dot_halo = QColor(primary)
+        dot_halo.setAlpha(85)
+        painter.setPen(Qt.PenStyle.NoPen)
+        for pt in (self._start, end_pt):
+            painter.setBrush(dot_halo)
+            painter.drawEllipse(pt, 7.0, 7.0)
+            painter.setBrush(primary)
+            painter.drawEllipse(pt, 3.8, 3.8)
 
 
 class OrganizationPreviewScreen(QWidget):
@@ -535,8 +586,23 @@ class OrganizationPreviewScreen(QWidget):
         footer.setSpacing(16)
 
         self._summary_label = QLabel("0 files", self)
-        self._summary_label.setStyleSheet("font-weight: 500;")
         self._summary_label.setAccessibleName("Plan summary counts")
+        self._summary_label.hide()
+
+        pills_row = QHBoxLayout()
+        pills_row.setSpacing(8)
+        self._pill_total = QLabel("0 files", self)
+        self._pill_total.setObjectName("FactPill")
+        self._pill_move = QLabel("0 will move", self)
+        self._pill_move.setObjectName("FactPill")
+        self._pill_review = QLabel("0 need review", self)
+        self._pill_review.setObjectName("FactPill")
+        self._pill_overwritten = QLabel("0 will be overwritten", self)
+        self._pill_overwritten.setObjectName("FactPillOk")
+        for pill in (self._pill_total, self._pill_move, self._pill_review, self._pill_overwritten):
+            pill.setFixedHeight(28)
+            pills_row.addWidget(pill, 0, Qt.AlignmentFlag.AlignVCenter)
+        pills_row.addStretch(1)
 
         cancel_col = QVBoxLayout()
         cancel_col.setSpacing(2)
@@ -555,7 +621,7 @@ class OrganizationPreviewScreen(QWidget):
         self._seal.setEnabled(False)
         self._seal.approved.connect(self._on_seal_approved)
 
-        footer.addWidget(self._summary_label, 1)
+        footer.addLayout(pills_row, 1)
         footer.addLayout(cancel_col)
         footer.addWidget(self._seal, 0, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight)
         root.addLayout(footer)
@@ -588,6 +654,10 @@ class OrganizationPreviewScreen(QWidget):
             f"{s.total:,} files  {s.will_move:,} will move  "
             f"{s.needs_review:,} need review  {s.overwritten:,} will be overwritten"
         )
+        self._pill_total.setText(f"{s.total:,} files")
+        self._pill_move.setText(f"{s.will_move:,} will move")
+        self._pill_review.setText(f"{s.needs_review:,} need review")
+        self._pill_overwritten.setText(f"{s.overwritten:,} will be overwritten")
         can_cancel = plan.status in {
             PlanStatus.DRAFT.value,
             PlanStatus.AWAITING_APPROVAL.value,

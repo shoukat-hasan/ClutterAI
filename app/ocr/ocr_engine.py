@@ -7,12 +7,12 @@ import subprocess
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
-
-from PIL import Image
-import pytesseract
+from typing import TYPE_CHECKING, Callable
 
 from app.config import MAX_OCR_CONCURRENT, OCR_TIMEOUT_S
+
+if TYPE_CHECKING:
+    from PIL import Image
 
 _DEFAULT_WINDOWS_TESSERACT = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
 _OCR_SEMAPHORE = threading.Semaphore(MAX_OCR_CONCURRENT)
@@ -133,6 +133,8 @@ class OcrEngine:
             )
 
         with _OCR_SEMAPHORE:
+            import pytesseract
+
             try:
                 pytesseract.pytesseract.tesseract_cmd = str(exe)
                 text = pytesseract.image_to_string(image, lang=lang, timeout=OCR_TIMEOUT_S)

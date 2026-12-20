@@ -5,14 +5,14 @@ from __future__ import annotations
 from typing import Iterator
 
 CATEGORY_TREE: dict[str, tuple[str, ...]] = {
-    "Finance": ("Bank_Statements", "Bills", "Invoices", "Tax", "Receipts"),
+    "Finance": ("Bank_Statements", "Bills", "Invoices", "Tax_Documents", "Receipts"),
     "Education": ("Notes", "Assignments", "Transcripts", "Certificates"),
-    "Personal": ("Identity", "Family", "Correspondence", "Records"),
+    "Personal": ("Identity_Documents", "CV", "Family", "Correspondence", "Records"),
     "Work": ("Reports", "Presentations", "Contracts", "Meeting_Notes"),
     "Legal": ("Agreements", "Notices", "Policies", "Court_Documents"),
     "Health": ("Prescriptions", "Lab_Reports", "Insurance", "Records"),
     "Travel": ("Tickets", "Bookings", "Visas", "Itineraries"),
-    "Business": ("Proposals", "Client_Docs", "Operations", "Accounts"),
+    "Business": ("Proposals", "Client_Docs", "Purchase_Documents", "Accounts"),
     "Other": ("General", "Needs_Review"),
     "Needs_Review": ("Uncertain",),
 }

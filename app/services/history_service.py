@@ -67,8 +67,14 @@ class HistoryOperationDetailDTO:
     items: tuple[HistoryItemDTO, ...]
 
 
-def _verify_file_at(path_str: str, size_bytes: int | None, sha256_before: str | None) -> bool:
-    """Read-only size (and SHA-256 when recorded & <=100MB) verification check."""
+def _verify_file_at(
+    path_str: str,
+    size_bytes: int | None,
+    sha256_before: str | None,
+    *,
+    check_hash: bool = False,
+) -> bool:
+    """Read-only file check; size-only by default so History never blocks the UI thread."""
     target = Path(path_str)
     lp = fs_ops.to_long_path(target)
     try:
@@ -77,7 +83,7 @@ def _verify_file_at(path_str: str, size_bytes: int | None, sha256_before: str | 
         return False
     if size_bytes is not None and st.st_size != size_bytes:
         return False
-    if sha256_before is not None and st.st_size <= MAX_HASH_SIZE_BYTES:
+    if check_hash and sha256_before is not None and st.st_size <= MAX_HASH_SIZE_BYTES:
         try:
             return fs_ops.sha256_file(target) == sha256_before
         except OSError:
@@ -157,8 +163,10 @@ class HistoryService:
                 )
             return summaries
 
-    def get_operation(self, op_id: int) -> HistoryOperationDetailDTO | None:
-        """Fetch full detail for one operation including verified flags and conflict previews."""
+    def get_operation(
+        self, op_id: int, *, verify_hashes: bool = False
+    ) -> HistoryOperationDetailDTO | None:
+        """Fetch full detail for one operation; skips slow SHA-256 hashing unless requested."""
         with self._session_factory() as db:
             op = repositories.get_operation(db, op_id)
             if op is None:
@@ -187,10 +195,18 @@ class HistoryService:
                     elif note and "edited" in note.lower():
                         verified = False
                     else:
-                        verified = _verify_file_at(it.source_path, it.size_bytes, it.sha256_before)
+                        verified = _verify_file_at(
+                            it.source_path,
+                            it.size_bytes,
+                            it.sha256_before,
+                            check_hash=verify_hashes,
+                        )
                 elif it.status == OpStatus.DONE.value:
                     verified = _verify_file_at(
-                        it.destination_path, it.size_bytes, it.sha256_before
+                        it.destination_path,
+                        it.size_bytes,
+                        it.sha256_before,
+                        check_hash=verify_hashes,
                     )
                     if eligible:
                         conflict = compute_restore_conflict_path(it.source_path)
@@ -242,3 +258,23 @@ class HistoryService:
                 eligible_undo_count=eligible_count,
             )
             return HistoryOperationDetailDTO(summary=summary, items=tuple(item_dtos))
+
+    def verify_operation_hashes(self, op_id: int) -> dict[int, bool]:
+        """Verify SHA-256 hashes for all done/restored items of `op_id` (run off UI thread)."""
+        results: dict[int, bool] = {}
+        with self._session_factory() as db:
+            items = repositories.list_operation_items(db, op_id)
+            for it in items:
+                if it.reversal_status == OpStatus.DONE.value:
+                    note = it.error_message or ""
+                    if "Restored beside original as " in note or "edited" in note.lower():
+                        results[it.id] = False
+                    else:
+                        results[it.id] = _verify_file_at(
+                            it.source_path, it.size_bytes, it.sha256_before, check_hash=True
+                        )
+                elif it.status == OpStatus.DONE.value:
+                    results[it.id] = _verify_file_at(
+                        it.destination_path, it.size_bytes, it.sha256_before, check_hash=True
+                    )
+        return results

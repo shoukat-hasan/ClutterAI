@@ -154,7 +154,7 @@ DOCUMENT_RULES: tuple[DocumentRule, ...] = (
     ),
     DocumentRule(
         category="Finance",
-        subcategory="Tax",
+        subcategory="Tax_Documents",
         document_type="Tax document",
         signals=(
             _s("fbr", WEIGHT_STRONG),
@@ -184,7 +184,7 @@ DOCUMENT_RULES: tuple[DocumentRule, ...] = (
     # ---------------- PERSONAL ----------------
     DocumentRule(
         category="Personal",
-        subcategory="Identity",
+        subcategory="Identity_Documents",
         document_type="CNIC / Identity document",
         signals=(
             _s("nadra", WEIGHT_STRONG),
@@ -198,7 +198,7 @@ DOCUMENT_RULES: tuple[DocumentRule, ...] = (
     ),
     DocumentRule(
         category="Personal",
-        subcategory="Identity",
+        subcategory="Identity_Documents",
         document_type="Passport document",
         signals=(
             _s("passport number", WEIGHT_STRONG),
@@ -290,8 +290,8 @@ DOCUMENT_RULES: tuple[DocumentRule, ...] = (
     ),
     # ---------------- WORK ----------------
     DocumentRule(
-        category="Work",
-        subcategory="Reports",
+        category="Personal",
+        subcategory="CV",
         document_type="CV / Resume",
         signals=(
             _s("curriculum vitae", WEIGHT_STRONG),
@@ -477,7 +477,7 @@ DOCUMENT_RULES: tuple[DocumentRule, ...] = (
     ),
     DocumentRule(
         category="Business",
-        subcategory="Operations",
+        subcategory="Purchase_Documents",
         document_type="Purchase order / Delivery challan",
         signals=(
             _s("purchase order", WEIGHT_STRONG),

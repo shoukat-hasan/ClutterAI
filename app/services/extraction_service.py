@@ -12,13 +12,11 @@ from pathlib import Path
 from typing import Callable
 
 from loguru import logger
-from PIL import Image, ImageOps
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import DEFAULT_EXCERPT_CHARS, MAX_EXTRACTION_WORKERS
 from app.db import repositories
 from app.domain.models import ExtractionResult
-from app.extractors.pdfium_render import render_pdf_thumbnail_png
 from app.extractors.registry import ExtractorRegistry
 from app.jobs.cancel import CancelToken
 from app.jobs.job_runner import JobRunner, JobSignals
@@ -79,6 +77,8 @@ def _render_thumbnail_png(path: Path, extension: str, max_side: int = 420) -> by
     """Render an in-memory PNG thumbnail without returning file handles to callers."""
     ext = extension.lower()
     if ext in _IMAGE_EXTENSIONS:
+        from PIL import Image, ImageOps
+
         buf = io.BytesIO()
         transposed = None
         try:
@@ -98,6 +98,8 @@ def _render_thumbnail_png(path: Path, extension: str, max_side: int = 420) -> by
                 transposed.close()
 
     if ext == ".pdf":
+        from app.extractors.pdfium_render import render_pdf_thumbnail_png
+
         return render_pdf_thumbnail_png(path, max_side=max_side)
 
     return None

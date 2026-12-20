@@ -66,6 +66,9 @@ class ScanResultPayload:
     skipped_reasons: dict[str, int]
     status: str
     skipped_projects: int = 0
+    total_entries_seen: int = 0
+    unsupported_files: int = 0
+    top_unsupported_extensions: tuple[tuple[str, int], ...] = ()
 
 
 class ScanService:
@@ -161,6 +164,9 @@ class ScanService:
                     skipped_reasons=dict(stats.skipped_reasons),
                     status=final_status,
                     skipped_projects=stats.skipped_projects,
+                    total_entries_seen=stats.total_entries_seen,
+                    unsupported_files=stats.unsupported_files,
+                    top_unsupported_extensions=stats.top_unsupported_extensions(3),
                 )
             except Exception as exc:
                 db.rollback()

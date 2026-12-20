@@ -53,7 +53,7 @@ def paint_index_tab(
     cat_path = build_folder_tab_path(cat_rect, top_radius=8.0)
     painter.fillPath(cat_path, QColor(bg_hex))
     if is_needs_review:
-        painter.setPen(QPen(QColor("#15133A"), 1.25))
+        painter.setPen(QPen(QColor("#161B1A"), 1.25))
         painter.drawPath(cat_path)
 
     painter.setPen(QColor(fg_hex))

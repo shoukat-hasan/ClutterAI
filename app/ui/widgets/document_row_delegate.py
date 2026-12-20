@@ -6,6 +6,7 @@ from PySide6.QtCore import QModelIndex, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem, QWidget
 
+from app.ui.theme import get_active_tokens
 from app.ui.widgets.confidence_mark import paint_confidence_mark
 from app.ui.widgets.index_tab import paint_index_tab
 from app.ui.widgets.lock_badge import paint_lock_glyph
@@ -16,8 +17,6 @@ ROLE_CONFIDENCE = Qt.ItemDataRole.UserRole + 12
 ROLE_NEEDS_REVIEW = Qt.ItemDataRole.UserRole + 13
 ROLE_SENSITIVE = Qt.ItemDataRole.UserRole + 14
 ROLE_IS_REVIEWED = Qt.ItemDataRole.UserRole + 15
-
-_MARKER_HEX = "#E6F23C"
 
 
 class DocumentRowDelegate(QStyledItemDelegate):
@@ -36,13 +35,15 @@ class DocumentRowDelegate(QStyledItemDelegate):
         opt = QStyleOptionViewItem(option)
         self.initStyleOption(opt, index)
 
+        tokens = get_active_tokens()
+        ink_color = QColor(tokens["ink"])
+
         if opt.state & QStyle.StateFlag.State_Selected:
-            painter.fillRect(opt.rect, opt.palette.highlight())
+            painter.fillRect(opt.rect, QColor(tokens["primary-soft"]))
         elif opt.state & QStyle.StateFlag.State_MouseOver:
-            hover_pen = QPen(QColor(180, 178, 205, 110))
-            hover_pen.setWidth(1)
-            painter.setPen(hover_pen)
-            painter.drawLine(opt.rect.bottomLeft(), opt.rect.bottomRight())
+            hover_bg = QColor(tokens["bg"])
+            hover_bg.setAlpha(140)
+            painter.fillRect(opt.rect, hover_bg)
 
         needs_review = bool(index.data(ROLE_NEEDS_REVIEW))
         if index.column() == 0 and needs_review:
@@ -52,7 +53,7 @@ class DocumentRowDelegate(QStyledItemDelegate):
                 4.0,
                 float(opt.rect.height() - 4),
             )
-            painter.fillRect(marker_rect, QColor(_MARKER_HEX))
+            painter.fillRect(marker_rect, QColor(tokens["marker"]))
 
         category = index.data(ROLE_CATEGORY)
         confidence = index.data(ROLE_CONFIDENCE)
@@ -82,7 +83,7 @@ class DocumentRowDelegate(QStyledItemDelegate):
                 mark_rect,
                 float(confidence),
                 needs_review=needs_review,
-                ink_color=opt.palette.text().color(),
+                ink_color=ink_color,
             )
             painter.restore()
             return
@@ -94,7 +95,7 @@ class DocumentRowDelegate(QStyledItemDelegate):
                 float(opt.rect.width()),
                 float(opt.rect.height()),
             )
-            paint_lock_glyph(painter, lock_rect, opt.palette.text().color())
+            paint_lock_glyph(painter, lock_rect, ink_color)
             painter.restore()
             return
 
@@ -104,6 +105,6 @@ class DocumentRowDelegate(QStyledItemDelegate):
             index.data(Qt.ItemDataRole.TextAlignmentRole)
             or (Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
         )
-        painter.setPen(opt.palette.text().color())
+        painter.setPen(ink_color)
         painter.drawText(text_rect, int(alignment), opt.text)
         painter.restore()

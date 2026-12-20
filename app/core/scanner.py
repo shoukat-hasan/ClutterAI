@@ -96,6 +96,9 @@ class ScanStats:
     discovered_count: int = 0
     skipped_count: int = 0
     skipped_projects: int = 0
+    total_entries_seen: int = 0
+    unsupported_files: int = 0
+    unsupported_extensions: Counter[str] = field(default_factory=Counter)
     skipped_reasons: Counter[str] = field(default_factory=Counter)
 
     def record_skip(self, reason: str) -> None:
@@ -105,6 +108,19 @@ class ScanStats:
     def record_project_skip(self) -> None:
         self.skipped_projects += 1
         self.record_skip("project")
+
+    def record_unsupported(self, extension: str) -> None:
+        self.unsupported_files += 1
+        self.unsupported_extensions[extension.lower()] += 1
+        self.record_skip("unsupported")
+
+    def top_unsupported_extensions(self, limit: int = 3) -> tuple[tuple[str, int], ...]:
+        """Return the top `limit` unsupported extensions ordered by (-count, ext)."""
+        ordered = sorted(
+            self.unsupported_extensions.items(),
+            key=lambda pair: (-pair[1], pair[0]),
+        )
+        return tuple(ordered[:limit])
 
 
 class FolderScanner:
@@ -148,6 +164,8 @@ class FolderScanner:
             except (PermissionError, OSError):
                 scan_stats.record_skip("inaccessible")
                 continue
+
+            scan_stats.total_entries_seen += len(entries)
 
             # Software-project protection: skip the whole subtree if any marker exists.
             is_project_dir = False
@@ -206,7 +224,7 @@ class FolderScanner:
 
                     ext = Path(entry.name).suffix.lower()
                     if ext not in self.supported_extensions:
-                        scan_stats.record_skip("unsupported")
+                        scan_stats.record_unsupported(ext)
                         continue
 
                     file_stat = entry.stat(follow_symlinks=False)

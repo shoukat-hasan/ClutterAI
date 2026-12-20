@@ -31,6 +31,7 @@ from app.jobs.job_runner import JobSignals
 from app.services.classification_service import AnalysisSummaryDTO, ClassificationError, ClassificationService
 from app.services.scan_service import ScannedFileItem, ScanError, ScanResultPayload, ScanService
 from app.ui.widgets.document_row_delegate import DocumentRowDelegate
+from app.ui.widgets.scan_dial import ScanDialWidget
 
 _COLUMNS: tuple[str, ...] = ("Name", "Type", "Size", "Modified", "Reading")
 
@@ -262,30 +263,64 @@ class ScanResultsScreen(QWidget):
         page = QWidget(self)
         layout = QVBoxLayout(page)
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.setSpacing(12)
+        layout.setSpacing(14)
 
+        self._scan_dial = ScanDialWidget(page)
+        layout.addWidget(self._scan_dial, 0, Qt.AlignmentFlag.AlignCenter)
+
+        # Kept in sync (hidden) for screen readers / compatibility
         self._live_count_label = QLabel("0", page)
-        self._live_count_label.setObjectName("HeroCount")
-        self._live_count_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-        subtitle = QLabel("supported documents found so far", page)
-        subtitle.setObjectName("SoftText")
-        subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._live_count_label.setAccessibleName("Supported documents found count")
+        self._live_count_label.hide()
 
         self._live_item_label = QLabel("Scanning…", page)
-        self._live_item_label.setObjectName("MonoPath")
+        self._live_item_label.setObjectName("PathPill")
         self._live_item_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._live_item_label.setMaximumWidth(620)
+        layout.addWidget(self._live_item_label, 0, Qt.AlignmentFlag.AlignCenter)
+
+        self._live_ext_row = QHBoxLayout()
+        self._live_ext_row.setSpacing(8)
+        self._live_ext_row.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._live_ext_counts: Counter[str] = Counter()
+        layout.addLayout(self._live_ext_row)
 
         cancel_btn = QPushButton("Cancel", page)
         cancel_btn.setObjectName("SecondaryButton")
+        cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         cancel_btn.clicked.connect(self._cancel_active_scan)
 
-        layout.addWidget(self._live_count_label)
-        layout.addWidget(subtitle)
-        layout.addWidget(self._live_item_label)
-        layout.addSpacing(8)
+        layout.addSpacing(4)
         layout.addWidget(cancel_btn, 0, Qt.AlignmentFlag.AlignCenter)
         return page
+
+    def _clear_live_ext_chips(self) -> None:
+        self._live_ext_counts.clear()
+        while self._live_ext_row.count():
+            item = self._live_ext_row.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+
+    def _update_live_ext_chips(self, current_item: str) -> None:
+        ext = Path(current_item).suffix.lower()
+        if not ext:
+            return
+        self._live_ext_counts[ext] += 1
+        while self._live_ext_row.count():
+            item = self._live_ext_row.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+        for e, c in self._live_ext_counts.most_common(5):
+            chip = QLabel(f"{e.lstrip('.').upper()}  {c:,}", self._progress_page)
+            chip.setObjectName("ExtChip")
+            chip.setFixedHeight(26)
+            self._live_ext_row.addWidget(chip)
 
     def _build_results_page(self) -> QWidget:
         page = QWidget(self)
@@ -380,17 +415,48 @@ class ScanResultsScreen(QWidget):
         page = QWidget(self)
         layout = QVBoxLayout(page)
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.setSpacing(12)
+        layout.setSpacing(8)
+
+        self._empty_title_label = QLabel("", page)
+        self._empty_title_label.setStyleSheet("font-weight: 600; font-size: 20px;")
+        self._empty_title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._empty_title_label.setWordWrap(True)
+        self._empty_title_label.setMaximumWidth(520)
 
         self._empty_label = QLabel(
             "No supported documents here. ClutterAI reads PDF, Word, Excel, PowerPoint, text, CSV and document images.",
             page,
         )
+        self._empty_label.setObjectName("SoftText")
         self._empty_label.setWordWrap(True)
         self._empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._empty_label.setMaximumWidth(520)
+
+        self._empty_ext_label = QLabel("", page)
+        self._empty_ext_label.setObjectName("MonoPath")
+        self._empty_ext_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._empty_ext_label.setWordWrap(True)
+        self._empty_ext_label.setMaximumWidth(520)
+        self._empty_ext_label.hide()
+
+        layout.addWidget(self._empty_title_label)
         layout.addWidget(self._empty_label)
+        layout.addWidget(self._empty_ext_label)
         return page
+
+    def _show_empty_state(
+        self,
+        *,
+        title: str = "",
+        body: str,
+        extensions_line: str = "",
+    ) -> None:
+        self._empty_title_label.setText(title)
+        self._empty_title_label.setVisible(bool(title))
+        self._empty_label.setText(body)
+        self._empty_ext_label.setText(extensions_line)
+        self._empty_ext_label.setVisible(bool(extensions_line))
+        self._view_stack.setCurrentWidget(self._empty_page)
 
     def begin_scan(self, folder_path: str) -> None:
         """Start scanning `folder_path` asynchronously and show live progress."""
@@ -398,6 +464,9 @@ class ScanResultsScreen(QWidget):
         self._title_label.setText("Scanning folder")
         self._folder_label.setText(folder_path)
         self._live_count_label.setText("0")
+        self._scan_dial.set_count(0)
+        self._scan_dial.start()
+        self._clear_live_ext_chips()
         self._live_item_label.setText("Starting…")
         self._read_docs_btn.hide()
         self._extract_bar.hide()
@@ -409,8 +478,7 @@ class ScanResultsScreen(QWidget):
             signals, token = self._scan_service.start_scan(folder_path)
         except ScanError as exc:
             self._back_btn.setEnabled(True)
-            self._empty_label.setText(str(exc))
-            self._view_stack.setCurrentWidget(self._empty_page)
+            self._show_empty_state(body=str(exc))
             self.scan_stopped.emit()
             return
 
@@ -427,15 +495,14 @@ class ScanResultsScreen(QWidget):
         if summary is None:
             self._current_session_id = None
             self._read_docs_btn.hide()
-            self._empty_label.setText("No supported documents here.")
-            self._view_stack.setCurrentWidget(self._empty_page)
+            self._show_empty_state(body="No supported documents here.")
             return
 
         self._current_session_id = session_id
         self._current_skipped_count = summary.skipped_files
         self._current_skipped_projects = summary.skipped_projects
         self._current_skipped_reasons = {}
-        self._title_label.setText(f"Scan results — {Path(summary.root_path).name or summary.root_path}")
+        self._title_label.setText(f"Scan results: {Path(summary.root_path).name or summary.root_path}")
         self._folder_label.setText(summary.root_path)
         items = self._scan_service.list_files(session_id)
         self._populate_results(
@@ -443,6 +510,7 @@ class ScanResultsScreen(QWidget):
             skipped_count=summary.skipped_files,
             skipped_projects=summary.skipped_projects,
             skipped_reasons={},
+            total_entries_seen=(summary.total_files + summary.skipped_files + summary.skipped_projects),
         )
 
     def _cancel_active_scan(self) -> None:
@@ -450,38 +518,44 @@ class ScanResultsScreen(QWidget):
 
     def _on_progress(self, done: int, _total: int, current_item: str) -> None:
         self._live_count_label.setText(f"{done:,}")
+        self._scan_dial.set_count(done)
         self._live_item_label.setText(current_item)
+        self._update_live_ext_chips(current_item)
 
     def _on_finished(self, payload: ScanResultPayload) -> None:
+        self._scan_dial.stop()
         self._back_btn.setEnabled(True)
         self._current_session_id = payload.session_id
         self._current_skipped_count = payload.skipped_files
         self._current_skipped_projects = payload.skipped_projects
         self._current_skipped_reasons = payload.skipped_reasons
-        self._title_label.setText(f"Scan results — {Path(payload.root_path).name or payload.root_path}")
+        self._title_label.setText(f"Scan results: {Path(payload.root_path).name or payload.root_path}")
         items = self._scan_service.list_files(payload.session_id)
         self._populate_results(
             items,
             skipped_count=payload.skipped_files,
             skipped_projects=payload.skipped_projects,
             skipped_reasons=payload.skipped_reasons,
+            total_entries_seen=payload.total_entries_seen,
+            unsupported_files=payload.unsupported_files,
+            top_unsupported_extensions=payload.top_unsupported_extensions,
         )
         self.scan_completed.emit(payload)
 
     def _on_failed(self, error_message: str) -> None:
+        self._scan_dial.stop()
         self._back_btn.setEnabled(True)
         self._read_docs_btn.hide()
         self._title_label.setText("Scan could not finish")
-        self._empty_label.setText(error_message)
-        self._view_stack.setCurrentWidget(self._empty_page)
+        self._show_empty_state(body=error_message)
         self.scan_stopped.emit()
 
     def _on_cancelled(self) -> None:
+        self._scan_dial.stop()
         self._back_btn.setEnabled(True)
         self._read_docs_btn.hide()
         self._title_label.setText("Scan cancelled")
-        self._empty_label.setText("Scan cancelled. No files were changed.")
-        self._view_stack.setCurrentWidget(self._empty_page)
+        self._show_empty_state(body="Scan cancelled. No files were changed.")
         self.scan_stopped.emit()
 
     def _start_extraction(self) -> None:
@@ -575,6 +649,9 @@ class ScanResultsScreen(QWidget):
         skipped_count: int,
         skipped_projects: int = 0,
         skipped_reasons: dict[str, int],
+        total_entries_seen: int = 0,
+        unsupported_files: int = 0,
+        top_unsupported_extensions: tuple[tuple[str, int], ...] = (),
     ) -> None:
         self._table_model.set_items(items)
         self._proxy_model.set_filter(None, None)
@@ -582,10 +659,29 @@ class ScanResultsScreen(QWidget):
         if not items:
             self._read_docs_btn.hide()
             self._summary_label.hide()
-            self._empty_label.setText(
-                "No supported documents here. ClutterAI reads PDF, Word, Excel, PowerPoint, text, CSV and document images."
-            )
-            self._view_stack.setCurrentWidget(self._empty_page)
+            if total_entries_seen == 0 and skipped_count == 0 and skipped_projects == 0:
+                self._show_empty_state(
+                    title="This folder is empty.",
+                    body="Nothing to organise here. Pick another folder.",
+                )
+            elif unsupported_files > 0:
+                noun = "file" if unsupported_files == 1 else "files"
+                ext_text = ", ".join(
+                    f"{ext if ext else '(no extension)'} {count:,}"
+                    for ext, count in top_unsupported_extensions[:3]
+                )
+                self._show_empty_state(
+                    title=f"{unsupported_files:,} {noun} here, but none are types ClutterAI reads.",
+                    body="ClutterAI reads PDF, Word, Excel, PowerPoint, text, CSV and document images.",
+                    extensions_line=ext_text,
+                )
+            else:
+                self._show_empty_state(
+                    body=(
+                        "No supported documents here. ClutterAI reads PDF, Word, Excel, "
+                        "PowerPoint, text, CSV and document images."
+                    ),
+                )
             return
 
         self._read_docs_btn.setEnabled(True)

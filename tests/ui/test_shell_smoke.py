@@ -173,3 +173,56 @@ def test_scan_results_shows_read_documents_and_settings_ocr_section(qtbot, tmp_p
     settings_screen = SettingsScreen(ctx.settings_service)
     qtbot.addWidget(settings_screen)
     assert settings_screen._ocr_status_label.text().startswith(("Found", "Not found"))
+
+
+def test_scan_results_three_empty_states(qtbot, tmp_path: Path) -> None:
+    ctx = _make_test_context(tmp_path, "_empty")
+    screen = ScanResultsScreen(ctx.scan_service, ctx.classification_service)
+    qtbot.addWidget(screen)
+    screen.show()
+
+    # (a) Truly empty folder
+    empty_dir = tmp_path / "truly_empty"
+    empty_dir.mkdir()
+    p_empty = ctx.scan_service.run_scan_sync(empty_dir)
+    screen._on_finished(p_empty)
+    assert screen._title_label.text() == "Scan results: truly_empty"
+    assert screen._empty_title_label.text() == "This folder is empty."
+    assert screen._empty_label.text() == "Nothing to organise here. Pick another folder."
+    assert not screen._empty_ext_label.isVisible()
+
+    # (b) Files exist, none are supported (top 3 extensions line)
+    unsup_dir = tmp_path / "only_unsupported"
+    unsup_dir.mkdir()
+    for i in range(4):
+        (unsup_dir / f"a_{i}.zip").write_bytes(b"z")
+    for i in range(2):
+        (unsup_dir / f"b_{i}.mp4").write_bytes(b"m")
+    (unsup_dir / "c.exe").write_bytes(b"e")
+    (unsup_dir / "d.rar").write_bytes(b"r")
+    p_unsup = ctx.scan_service.run_scan_sync(unsup_dir)
+    screen._on_finished(p_unsup)
+    assert screen._empty_title_label.text() == "8 files here, but none are types ClutterAI reads."
+    assert (
+        screen._empty_label.text()
+        == "ClutterAI reads PDF, Word, Excel, PowerPoint, text, CSV and document images."
+    )
+    assert screen._empty_ext_label.isVisible()
+    assert screen._empty_ext_label.text() == ".zip 4, .mp4 2, .exe 1"
+
+    # (c) Everything was skipped (software project folder only)
+    proj_only_dir = tmp_path / "project_only"
+    proj = proj_only_dir / "my_app"
+    proj.mkdir(parents=True)
+    (proj / "package.json").write_text("{}", encoding="utf-8")
+    (proj / "readme.txt").write_text("skip", encoding="utf-8")
+    p_proj = ctx.scan_service.run_scan_sync(proj_only_dir)
+    assert p_proj.skipped_projects == 1
+    assert p_proj.total_files == 0
+    screen._on_finished(p_proj)
+    assert (
+        screen._empty_label.text()
+        == "No supported documents here. ClutterAI reads PDF, Word, Excel, PowerPoint, text, CSV and document images."
+    )
+    assert not screen._empty_ext_label.isVisible()
+    screen.close()

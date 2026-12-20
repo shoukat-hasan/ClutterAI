@@ -7,9 +7,7 @@ from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 from app.config import CONFIDENCE_HIGH_THRESHOLD, CONFIDENCE_REVIEW_THRESHOLD
-
-_MARKER_HEX = "#E6F23C"
-_INK_HEX = "#15133A"
+from app.ui.theme import get_active_tokens
 
 
 def confidence_band_label(confidence: float, *, needs_review: bool = False) -> str:
@@ -32,9 +30,10 @@ def paint_confidence_mark(
     """Draw the three-state confidence mark inside `rect` using QPainter."""
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    tokens = get_active_tokens()
     cx = rect.center().x()
     cy = rect.center().y()
-    ink = ink_color or QColor(_INK_HEX)
+    ink = ink_color or QColor(tokens["ink"])
 
     if needs_review or confidence < CONFIDENCE_REVIEW_THRESHOLD:
         pen = QPen(ink, 1.5, Qt.PenStyle.DashLine)
@@ -46,11 +45,11 @@ def paint_confidence_mark(
         painter.setBrush(ink)
         painter.drawEllipse(QRectF(cx - 5.0, cy - 5.0, 10.0, 10.0))
     else:
-        # Worth a look: citron marker highlight halo behind solid ink dot
+        # Worth a look: citron marker highlight halo behind dark ink dot
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(_MARKER_HEX))
+        painter.setBrush(QColor(tokens["marker"]))
         painter.drawRoundedRect(QRectF(cx - 9.0, cy - 8.0, 18.0, 16.0), 4.0, 4.0)
-        painter.setBrush(QColor(_INK_HEX))
+        painter.setBrush(QColor("#161B1A"))
         painter.drawEllipse(QRectF(cx - 4.5, cy - 4.5, 9.0, 9.0))
 
     painter.restore()

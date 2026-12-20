@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import sqlite3
 import sys
 from pathlib import Path
 from types import TracebackType
@@ -60,9 +62,56 @@ def _install_excepthook() -> None:
     sys.excepthook = _handle_exception
 
 
+_REVISION_RE = re.compile(r'^\s*revision\s*=\s*["\']([^"\']+)["\']', re.MULTILINE)
+_DOWN_REVISION_RE = re.compile(
+    r'^\s*down_revision\s*=\s*(?:["\']([^"\']+)["\']|None)', re.MULTILINE
+)
+
+
+def _find_head_revision(versions_dir: Path) -> str | None:
+    """Resolve the single Alembic head revision from migration files without importing Alembic."""
+    revisions: set[str] = set()
+    parents: set[str] = set()
+    for py_file in versions_dir.glob("*.py"):
+        try:
+            text = py_file.read_text(encoding="utf-8")
+        except OSError:
+            return None
+        rev_match = _REVISION_RE.search(text)
+        if not rev_match:
+            continue
+        revisions.add(rev_match.group(1))
+        down_match = _DOWN_REVISION_RE.search(text)
+        if down_match and down_match.group(1):
+            parents.add(down_match.group(1))
+    heads = revisions - parents
+    if len(heads) == 1:
+        return next(iter(heads))
+    return None
+
+
+def _is_db_at_head(db_path: Path, head_revision: str) -> bool:
+    """Fast stdlib sqlite3 check to skip importing/running Alembic when already up to date."""
+    if not db_path.exists():
+        return False
+    try:
+        with sqlite3.connect(str(db_path), timeout=2.0) as conn:
+            row = conn.execute("SELECT version_num FROM alembic_version LIMIT 1").fetchone()
+            return row is not None and row[0] == head_revision
+    except sqlite3.Error:
+        return False
+
+
 def _ensure_database_ready(db_path: Path, engine) -> None:
-    """Apply Alembic migrations if available; otherwise ensure tables exist."""
-    alembic_ini = Path(__file__).resolve().parent.parent / "alembic.ini"
+    """Skip Alembic when already at head; otherwise run upgrade head (with metadata fallback)."""
+    project_root = Path(__file__).resolve().parent.parent
+    alembic_ini = project_root / "alembic.ini"
+    versions_dir = Path(__file__).resolve().parent / "db" / "migrations" / "versions"
+
+    head_revision = _find_head_revision(versions_dir)
+    if head_revision is not None and _is_db_at_head(db_path, head_revision):
+        return
+
     if alembic_ini.exists():
         try:
             from alembic import command
