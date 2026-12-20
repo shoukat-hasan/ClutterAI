@@ -1,0 +1,9 @@
+ClutterAI runs completely on this PC.
+
+- Your documents are scanned, read, planned, and moved locally.
+- Nothing is uploaded to any cloud service in v1.0.
+- The local history database, logs, and settings are stored in:
+  %LOCALAPPDATA%\ClutterAI
+
+Optional OCR for scanned PDFs and photos of documents uses Tesseract OCR.
+You can install it later from Settings > Advanced > How to install.

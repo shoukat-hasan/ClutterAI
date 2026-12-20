@@ -8,7 +8,7 @@ from pathlib import Path
 from loguru import logger
 from PySide6.QtGui import QFontDatabase
 
-from app.config import get_resources_dir
+from app.paths import resource_path
 
 _FONT_EXTENSIONS = {".ttf", ".otf", ".ttc"}
 
@@ -36,7 +36,7 @@ def _pick_family(loaded: list[str], preferred_prefixes: tuple[str, ...], fallbac
 
 def load_bundled_fonts(fonts_dir: Path | None = None) -> FontRegistry:
     """Load bundled OFL fonts from resources/fonts/ and fall back to system fonts if missing."""
-    target_dir = fonts_dir if fonts_dir is not None else (get_resources_dir() / "fonts")
+    target_dir = fonts_dir if fonts_dir is not None else resource_path("resources/fonts")
     loaded: list[str] = []
 
     if target_dir.exists() and target_dir.is_dir():

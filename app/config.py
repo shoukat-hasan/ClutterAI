@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from app import __version__
+from app.paths import (
+    data_dir as _data_dir,
+    db_path as _db_path,
+    logs_dir as _logs_dir,
+    resource_path as _resource_path,
+    settings_path as _settings_path,
+)
+
 APP_NAME = "ClutterAI"
-APP_VERSION = "1.0.0"
+APP_VERSION = __version__
 OUTPUT_DIR_NAME = "ClutterAI_Organized"
 ORGANIZED_DIR_NAME = OUTPUT_DIR_NAME
 
@@ -152,36 +160,28 @@ def get_max_file_size_bytes(extension: str) -> int:
 
 
 def get_app_data_dir() -> Path:
-    """Return %LOCALAPPDATA%/ClutterAI on Windows (fallback to home dir)."""
-    local_app_data = os.environ.get("LOCALAPPDATA")
-    base = Path(local_app_data) if local_app_data else Path.home()
-    return base / APP_NAME
+    """Return %LOCALAPPDATA%/ClutterAI on Windows unless CLUTTERAI_DATA_DIR is set."""
+    return _data_dir()
 
 
 def get_db_path() -> Path:
     """Return path to the SQLite database file inside the app data directory."""
-    app_dir = get_app_data_dir()
-    app_dir.mkdir(parents=True, exist_ok=True)
-    return app_dir / "clutterai.db"
+    return _db_path()
 
 
 def get_logs_dir() -> Path:
     """Return path to the rotating logs directory."""
-    logs_dir = get_app_data_dir() / "logs"
-    logs_dir.mkdir(parents=True, exist_ok=True)
-    return logs_dir
+    return _logs_dir()
 
 
 def get_settings_path() -> Path:
     """Return path to settings.json inside the app data directory."""
-    app_dir = get_app_data_dir()
-    app_dir.mkdir(parents=True, exist_ok=True)
-    return app_dir / "settings.json"
+    return _settings_path()
 
 
 def get_resources_dir() -> Path:
-    """Return path to the bundled resources directory."""
-    return Path(__file__).resolve().parent.parent / "resources"
+    """Return path to the bundled resources directory (source or PyInstaller _MEIPASS)."""
+    return _resource_path("resources")
 
 
 class AppSettings(BaseModel):

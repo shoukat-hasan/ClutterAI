@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtCore import QPointF, QRectF, Qt, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -13,10 +13,12 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
+from app import __version__
 from app.config import get_app_data_dir
 from app.services.settings_service import SettingsService
 from app.ui.theme import (
@@ -26,6 +28,29 @@ from app.ui.theme import (
     get_active_tokens,
 )
 from app.ui.widgets.icons import make_check_pixmap, make_shield_pixmap
+
+TESSERACT_INSTALL_URL = "https://github.com/UB-Mannheim/tesseract/wiki"
+
+_ABOUT_COMPONENTS: tuple[tuple[str, str, str], ...] = (
+    ("PySide6-Essentials / shiboken6", "6.12.1", "LGPL-3.0-only (dynamic DLLs)"),
+    ("pypdf", "7.4.2", "BSD-3-Clause"),
+    ("pypdfium2 (+ PDFium)", "5.15.2", "BSD-3-Clause / Apache-2.0"),
+    ("python-docx", "1.2.0", "MIT"),
+    ("openpyxl", "3.1.5", "MIT"),
+    ("python-pptx", "1.0.2", "MIT"),
+    ("Pillow", "13.0.0", "MIT-CMU"),
+    ("SQLAlchemy", "2.1.10", "MIT"),
+    ("alembic", "1.20.1", "MIT"),
+    ("pydantic / pydantic-settings", "2.14.4 / 2.16.4", "MIT"),
+    ("loguru", "0.8.0", "MIT"),
+    ("keyring", "25.7.0", "MIT"),
+    ("httpx", "0.29.0", "BSD-3-Clause"),
+    ("python-dotenv", "1.2.4", "BSD-3-Clause"),
+    ("pytesseract", "0.3.13", "Apache-2.0"),
+    ("Bricolage Grotesque", "bundled", "SIL OFL 1.1"),
+    ("Hanken Grotesk", "bundled", "SIL OFL 1.1"),
+    ("JetBrains Mono", "bundled", "SIL OFL 1.1"),
+)
 
 _THEME_OPTIONS: tuple[tuple[str, str, str], ...] = (
     ("system", "Follow Windows", "Matches your system appearance"),
@@ -170,12 +195,22 @@ class SettingsScreen(QWidget):
         self._settings_service = settings_service
         self._theme_cards: dict[str, _ThemeCard] = {}
 
-        outer = QVBoxLayout(self)
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        root_layout.addWidget(scroll)
+
+        host = QWidget(scroll)
+        outer = QVBoxLayout(host)
         outer.setContentsMargins(28, 28, 28, 24)
         outer.setSpacing(18)
 
         # Max-width editorial column so controls stay balanced on wide monitors
-        column = QWidget(self)
+        column = QWidget(host)
         column.setMaximumWidth(860)
         layout = QVBoxLayout(column)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -283,8 +318,8 @@ class SettingsScreen(QWidget):
         ocr_form.addRow(ocr_top)
 
         ocr_note = QLabel(
-            "Used only to read scanned PDFs and document images locally. "
-            "Leave on Auto-detect unless support asks you to override it.",
+            "Optional. Scanned PDFs and photos of documents need Tesseract OCR to read their text. "
+            "Everything else (normal PDFs, Word, Excel, PowerPoint, text, and CSV) works without it.",
             self._ocr_panel,
         )
         ocr_note.setObjectName("SoftText")
@@ -310,9 +345,18 @@ class SettingsScreen(QWidget):
         clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         clear_btn.clicked.connect(self._clear_tesseract_path)
 
+        install_btn = QPushButton("How to install", self._ocr_panel)
+        install_btn.setObjectName("TertiaryButton")
+        install_btn.setAccessibleName("Open Tesseract installation guide in browser")
+        install_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        install_btn.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl(TESSERACT_INSTALL_URL))
+        )
+
         path_row.addWidget(self._tesseract_path_edit, 1)
         path_row.addWidget(browse_btn)
         path_row.addWidget(clear_btn)
+        path_row.addWidget(install_btn)
         ocr_form.addRow("Executable", path_row)
 
         self._ocr_error_label = QLabel("", self._ocr_panel)
@@ -323,8 +367,51 @@ class SettingsScreen(QWidget):
         self._ocr_panel.hide()
         layout.addWidget(self._ocr_panel)
 
+        # 4. About card (version, privacy status, and third-party licences)
+        about_panel = QFrame(column)
+        about_panel.setObjectName("SurfacePanel")
+        ab_layout = QVBoxLayout(about_panel)
+        ab_layout.setContentsMargins(20, 18, 20, 18)
+        ab_layout.setSpacing(10)
+
+        ab_top = QHBoxLayout()
+        ab_title = QLabel("About ClutterAI", about_panel)
+        ab_title.setStyleSheet("font-weight: 600; font-size: 16px;")
+        ver_pill = QLabel(f"v{__version__}", about_panel)
+        ver_pill.setObjectName("FactPill")
+        ver_pill.setFixedHeight(26)
+        ab_top.addWidget(ab_title)
+        ab_top.addStretch(1)
+        ab_top.addWidget(ver_pill)
+        ab_layout.addLayout(ab_top)
+
+        ab_desc = QLabel(
+            "Local-first Windows desktop document organizer. "
+            "Cloud AI checking (Groq) is planned, off, and not available in this version.",
+            about_panel,
+        )
+        ab_desc.setObjectName("SoftText")
+        ab_desc.setWordWrap(True)
+        ab_layout.addWidget(ab_desc)
+
+        lic_eyebrow = QLabel("Open-source components and fonts", about_panel)
+        lic_eyebrow.setObjectName("SectionEyebrow")
+        ab_layout.addWidget(lic_eyebrow)
+
+        lic_lines = "\n".join(
+            f"{name} ({ver})  -  {lic}" for name, ver, lic in _ABOUT_COMPONENTS
+        )
+        lic_label = QLabel(lic_lines, about_panel)
+        lic_label.setObjectName("SoftText")
+        lic_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        lic_label.setStyleSheet("font-size: 12px;")
+        ab_layout.addWidget(lic_label)
+
+        layout.addWidget(about_panel)
+
         outer.addWidget(column)
         outer.addStretch(1)
+        scroll.setWidget(host)
 
         self._sync_theme_cards(current_theme)
         self.refresh_ocr_status()

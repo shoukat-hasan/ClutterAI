@@ -28,7 +28,7 @@ class DocumentRowDelegate(QStyledItemDelegate):
 
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
         base = super().sizeHint(option, index)
-        return QSize(base.width(), self._row_height)
+        return QSize(base.width() + 24, self._row_height)
 
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
         painter.save()

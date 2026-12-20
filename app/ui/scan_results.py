@@ -211,6 +211,8 @@ class ScanResultsScreen(QWidget):
         self._current_skipped_count = 0
         self._current_skipped_projects = 0
         self._current_skipped_reasons: dict[str, int] = {}
+        self._current_unsupported_files = 0
+        self._current_top_unsupported_extensions: tuple[tuple[str, int], ...] = ()
         self._active_signals: JobSignals | None = None
         self._active_token: CancelToken | None = None
         self._extract_signals: JobSignals | None = None
@@ -227,6 +229,11 @@ class ScanResultsScreen(QWidget):
         self._folder_label = QLabel("", self)
         self._folder_label.setObjectName("MonoPath")
 
+        self._unsupported_note_label = QLabel("", self)
+        self._unsupported_note_label.setObjectName("SoftText")
+        self._unsupported_note_label.setAccessibleName("Unsupported files skipped note")
+        self._unsupported_note_label.hide()
+
         self._read_docs_btn = QPushButton("Read documents", self)
         self._read_docs_btn.setObjectName("PrimaryButton")
         self._read_docs_btn.setAccessibleName("Read documents")
@@ -242,6 +249,7 @@ class ScanResultsScreen(QWidget):
         header_text.setSpacing(2)
         header_text.addWidget(self._title_label)
         header_text.addWidget(self._folder_label)
+        header_text.addWidget(self._unsupported_note_label)
         header.addLayout(header_text, 1)
         header.addWidget(self._read_docs_btn)
         header.addWidget(self._back_btn)
@@ -456,6 +464,7 @@ class ScanResultsScreen(QWidget):
         self._empty_label.setText(body)
         self._empty_ext_label.setText(extensions_line)
         self._empty_ext_label.setVisible(bool(extensions_line))
+        self._unsupported_note_label.hide()
         self._view_stack.setCurrentWidget(self._empty_page)
 
     def begin_scan(self, folder_path: str) -> None:
@@ -502,6 +511,8 @@ class ScanResultsScreen(QWidget):
         self._current_skipped_count = summary.skipped_files
         self._current_skipped_projects = summary.skipped_projects
         self._current_skipped_reasons = {}
+        self._current_unsupported_files = 0
+        self._current_top_unsupported_extensions = ()
         self._title_label.setText(f"Scan results: {Path(summary.root_path).name or summary.root_path}")
         self._folder_label.setText(summary.root_path)
         items = self._scan_service.list_files(session_id)
@@ -529,6 +540,8 @@ class ScanResultsScreen(QWidget):
         self._current_skipped_count = payload.skipped_files
         self._current_skipped_projects = payload.skipped_projects
         self._current_skipped_reasons = payload.skipped_reasons
+        self._current_unsupported_files = payload.unsupported_files
+        self._current_top_unsupported_extensions = payload.top_unsupported_extensions
         self._title_label.setText(f"Scan results: {Path(payload.root_path).name or payload.root_path}")
         items = self._scan_service.list_files(payload.session_id)
         self._populate_results(
@@ -604,6 +617,8 @@ class ScanResultsScreen(QWidget):
                 skipped_count=self._current_skipped_count,
                 skipped_projects=self._current_skipped_projects,
                 skipped_reasons=self._current_skipped_reasons,
+                unsupported_files=self._current_unsupported_files,
+                top_unsupported_extensions=self._current_top_unsupported_extensions,
             )
         self.extraction_completed.emit(summary)
 
@@ -626,6 +641,8 @@ class ScanResultsScreen(QWidget):
                 skipped_count=self._current_skipped_count,
                 skipped_projects=self._current_skipped_projects,
                 skipped_reasons=self._current_skipped_reasons,
+                unsupported_files=self._current_unsupported_files,
+                top_unsupported_extensions=self._current_top_unsupported_extensions,
             )
         self.extraction_stopped.emit()
 
@@ -728,6 +745,21 @@ class ScanResultsScreen(QWidget):
         else:
             self._skipped_projects_label.clear()
             self._skipped_projects_label.hide()
+
+        if unsupported_files > 0:
+            noun = "file" if unsupported_files == 1 else "files"
+            ext_parts = ", ".join(
+                f"{ext} {count:,}"
+                for ext, count in top_unsupported_extensions[:3]
+            )
+            suffix = f" ({ext_parts})" if ext_parts else ""
+            self._unsupported_note_label.setText(
+                f"{unsupported_files:,} unsupported {noun} skipped{suffix}"
+            )
+            self._unsupported_note_label.show()
+        else:
+            self._unsupported_note_label.clear()
+            self._unsupported_note_label.hide()
 
         self._view_stack.setCurrentWidget(self._results_page)
 

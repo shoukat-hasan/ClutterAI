@@ -225,4 +225,15 @@ def test_scan_results_three_empty_states(qtbot, tmp_path: Path) -> None:
         == "No supported documents here. ClutterAI reads PDF, Word, Excel, PowerPoint, text, CSV and document images."
     )
     assert not screen._empty_ext_label.isVisible()
+
+    # (d) Mixed folder shows supported files + inline unsupported skipped note
+    mixed_dir = tmp_path / "mixed_xls"
+    mixed_dir.mkdir()
+    (mixed_dir / "ok.txt").write_text("hello", encoding="utf-8")
+    (mixed_dir / "old1.xls").write_bytes(b"xls1")
+    (mixed_dir / "old2.xls").write_bytes(b"xls2")
+    p_mixed = ctx.scan_service.run_scan_sync(mixed_dir)
+    screen._on_finished(p_mixed)
+    assert screen._unsupported_note_label.isVisible()
+    assert screen._unsupported_note_label.text() == "2 unsupported files skipped (.xls 2)"
     screen.close()

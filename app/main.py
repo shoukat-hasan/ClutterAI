@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import re
-import sqlite3
+import argparse
+import multiprocessing
 import sys
 from pathlib import Path
 from types import TracebackType
@@ -13,7 +13,8 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from app.config import get_db_path, get_logs_dir
 from app.context import build_app_context
-from app.db.models import Base
+from app.db.bootstrap import ensure_database_ready
+from app.paths import safe_print
 from app.safety.recovery import CrashRecovery
 from app.ui.fonts import load_bundled_fonts
 from app.ui.main_window import MainWindow
@@ -23,6 +24,7 @@ _WINDOW_READY = False
 
 
 def _configure_logging() -> None:
+    """Configure rotating file loguru sink, safe even when stdout/stderr are None."""
     logs_dir = get_logs_dir()
     logger.remove()
     logger.add(
@@ -32,6 +34,8 @@ def _configure_logging() -> None:
         level="INFO",
         encoding="utf-8",
     )
+    if sys.stderr is not None and not getattr(sys, "frozen", False):
+        logger.add(sys.stderr, level="WARNING")
 
 
 def _install_excepthook() -> None:
@@ -62,73 +66,29 @@ def _install_excepthook() -> None:
     sys.excepthook = _handle_exception
 
 
-_REVISION_RE = re.compile(r'^\s*revision\s*=\s*["\']([^"\']+)["\']', re.MULTILINE)
-_DOWN_REVISION_RE = re.compile(
-    r'^\s*down_revision\s*=\s*(?:["\']([^"\']+)["\']|None)', re.MULTILINE
-)
+def _parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--selftest", action="store_true")
+    parser.add_argument("--selftest-out", type=str, default=None)
+    args, _unknown = parser.parse_known_args(argv)
+    return args
 
 
-def _find_head_revision(versions_dir: Path) -> str | None:
-    """Resolve the single Alembic head revision from migration files without importing Alembic."""
-    revisions: set[str] = set()
-    parents: set[str] = set()
-    for py_file in versions_dir.glob("*.py"):
-        try:
-            text = py_file.read_text(encoding="utf-8")
-        except OSError:
-            return None
-        rev_match = _REVISION_RE.search(text)
-        if not rev_match:
-            continue
-        revisions.add(rev_match.group(1))
-        down_match = _DOWN_REVISION_RE.search(text)
-        if down_match and down_match.group(1):
-            parents.add(down_match.group(1))
-    heads = revisions - parents
-    if len(heads) == 1:
-        return next(iter(heads))
-    return None
-
-
-def _is_db_at_head(db_path: Path, head_revision: str) -> bool:
-    """Fast stdlib sqlite3 check to skip importing/running Alembic when already up to date."""
-    if not db_path.exists():
-        return False
-    try:
-        with sqlite3.connect(str(db_path), timeout=2.0) as conn:
-            row = conn.execute("SELECT version_num FROM alembic_version LIMIT 1").fetchone()
-            return row is not None and row[0] == head_revision
-    except sqlite3.Error:
-        return False
-
-
-def _ensure_database_ready(db_path: Path, engine) -> None:
-    """Skip Alembic when already at head; otherwise run upgrade head (with metadata fallback)."""
-    project_root = Path(__file__).resolve().parent.parent
-    alembic_ini = project_root / "alembic.ini"
-    versions_dir = Path(__file__).resolve().parent / "db" / "migrations" / "versions"
-
-    head_revision = _find_head_revision(versions_dir)
-    if head_revision is not None and _is_db_at_head(db_path, head_revision):
-        return
-
-    if alembic_ini.exists():
-        try:
-            from alembic import command
-            from alembic.config import Config
-
-            cfg = Config(str(alembic_ini))
-            cfg.set_main_option("sqlalchemy.url", f"sqlite:///{db_path}")
-            command.upgrade(cfg, "head")
-            return
-        except Exception as exc:
-            logger.warning("Alembic startup upgrade skipped ({}); falling back to metadata", exc)
-    Base.metadata.create_all(engine)
-
-
-def main() -> int:
-    """Entry point for the ClutterAI desktop application."""
+def main(argv: list[str] | None = None) -> int:
+    """Entry point for the ClutterAI desktop application and headless --selftest mode."""
     global _WINDOW_READY
+    multiprocessing.freeze_support()
+
+    args = _parse_args(sys.argv[1:] if argv is None else argv)
+    if args.selftest:
+        out_path = args.selftest_out
+        if not out_path:
+            safe_print("ERROR: --selftest requires --selftest-out <file.json>")
+            return 2
+        from app.selftest import run_selftest_cli
+
+        return run_selftest_cli(out_path)
+
     _WINDOW_READY = False
     _configure_logging()
     _install_excepthook()
@@ -138,7 +98,7 @@ def main() -> int:
 
     db_path = get_db_path()
     context = build_app_context(db_path=db_path)
-    _ensure_database_ready(db_path, context.engine)
+    ensure_database_ready(db_path, context.engine)
 
     # Read-only disk crash reconciliation BEFORE constructing/showing MainWindow.
     try:
